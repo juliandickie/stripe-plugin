@@ -148,8 +148,9 @@ test('no unreviewed mutating operation in Terminal or Issuing', () => {
     'terminal.readers.processSetupIntent', 'terminal.readers.setReaderDisplay',
     'issuing.authorizations.update',
     'issuing.authorizations.decline', // deprecated like approve, but it blocks a spend rather than moving money
-    // A plain `update` stays mutating even when it can do something one-way, because the key cannot
-    // tell a harmless edit from that one.
+    // No money moves in these two, so they stay mutating: listing `cards.update` would flag every metadata
+    // edit as IRREVERSIBLE. A plain update that moves or redirects money still goes on DESTRUCTIVE, as
+    // `payoutIntents.update` does.
     'issuing.cards.update', // can cancel a card for good, no money moves
     'issuing.tokens.update', // can set the status to deleted, no money moves
     'issuing.cardholders.create', 'issuing.cardholders.update',
