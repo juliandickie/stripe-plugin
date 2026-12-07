@@ -2,7 +2,7 @@
 
 All notable changes to the stripe plugin are recorded here.
 
-## Unreleased
+## 0.3.1 - 2026-12-07
 
 - Terminal reader payments and refunds, Issuing authorization approval and Issuing dispute submission are now destructive, so they show the IRREVERSIBLE confirmation preview. Added to the frozen list in `src/classify.js`: `readers.refundPayment`, `readers.processPaymentIntent`, `readers.confirmPaymentIntent`, `authorizations.approve` and `disputes.submit`. Each key matches one operation in the API map. `authorizations.approve` is the closest call. It is listed because approving holds funds, even though Stripe has deprecated the method and says to call it within the real-time authorization timeout. `disputes.submit` cannot be withdrawn through the API. Stripe Support can withdraw a submitted dispute within 24 hours of submission, so contact them at once. On a Treasury financial account Stripe also creates a DebitReversal (a reversal of the disputed Treasury debit) after submission. Every other mutating operation in `terminal.*` and `issuing.*` stays mutating and is named in `test/classify.test.js`, with a reason where it is not obvious. A test fails when the regenerated API map holds a new mutating operation in `terminal.*` or `issuing.*` that nobody has reviewed. Only the class label and the preview's IRREVERSIBLE line change, and gating is the same.
 
