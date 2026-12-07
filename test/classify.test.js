@@ -143,7 +143,8 @@ test('no unreviewed mutating operation in Terminal or Issuing', () => {
     'terminal.configurations.create', 'terminal.configurations.update',
     'terminal.connectionTokens.create', 'terminal.locations.create', 'terminal.locations.update',
     'terminal.onboardingLinks.create', 'terminal.readers.create', 'terminal.readers.update',
-    'terminal.readers.collectInputs', 'terminal.readers.collectPaymentMethod',
+    'terminal.readers.collectInputs',
+    'terminal.readers.collectPaymentMethod', // reads the card and stops before confirmation, the charge is confirmPaymentIntent
     'terminal.readers.processSetupIntent', 'terminal.readers.setReaderDisplay',
     'issuing.authorizations.update',
     'issuing.authorizations.decline', // deprecated like approve, but it blocks a spend rather than moving money
