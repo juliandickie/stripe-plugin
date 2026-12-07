@@ -58,6 +58,17 @@ const pathClass = (p) => {
   return classify(o.resource.split('.').pop(), o.action);
 };
 
+// A bump can add operations that move money, and DESTRUCTIVE is typed by hand. Every non-read
+// operation in a family must be destructive, or be named in `checked` as reviewed and not money movement.
+// `initialize` is an internal SDK helper on every resource, so it is skipped.
+const assertNoUnreviewedMutating = (family, checked) => {
+  const map = require('../assets/stripe-api-map.json');
+  const unreviewed = Object.keys(map)
+    .filter((p) => family.test(p) && map[p].action !== 'initialize' && pathClass(p) === 'mutating')
+    .filter((p) => !checked.has(p));
+  assert.deepEqual(unreviewed, [], 'add to DESTRUCTIVE if it moves money, otherwise name it as checked: ' + unreviewed.join(', '));
+};
+
 test('Treasury (V1) and money management (V2) money movement is destructive, and each path exists in the API map', () => {
   const moneyMovers = [
     'treasury.outboundPayments.create', 'treasury.outboundPayments.cancel',
@@ -81,11 +92,7 @@ test('reads, test helpers and quote refreshes in those families stay below destr
   assert.equal(classify('financialAddresses', 'credit'), 'mutating');
 });
 
-// A bump can add operations that move money, and the list above is typed by hand. Every non-read
-// operation in these two families must be destructive, or be named here as checked and not money movement.
-// `initialize` is an internal SDK helper on every resource, so it is skipped.
 test('no unreviewed mutating operation in Treasury (V1) or money management (V2)', () => {
-  const map = require('../assets/stripe-api-map.json');
   const checkedNotMoneyMovement = new Set([
     'treasury.financialAccounts.create', 'treasury.financialAccounts.update',
     'treasury.financialAccounts.updateFeatures',
@@ -100,18 +107,13 @@ test('no unreviewed mutating operation in Treasury (V1) or money management (V2)
     'v2.moneyManagement.transactions.update', 'v2.moneyManagement.transactions.refreshRegulatoryReceipt',
     'v2.moneyManagement.testHelpers.financialAddresses.credit', // test mode only
   ]);
-  const unreviewed = Object.entries(map)
-    .filter(([p, o]) => /^(treasury|v2\.moneyManagement)\./.test(p) && o.action !== 'initialize')
-    .filter(([p]) => pathClass(p) === 'mutating')
-    .map(([p]) => p)
-    .filter((p) => !checkedNotMoneyMovement.has(p));
-  assert.deepEqual(unreviewed, [], 'add to DESTRUCTIVE if it moves money, otherwise to checkedNotMoneyMovement: ' + unreviewed.join(', '));
+  assertNoUnreviewedMutating(/^(treasury|v2\.moneyManagement)\./, checkedNotMoneyMovement);
 });
 
-test('Terminal reader payment and refund steps and Issuing authorization approve are destructive', () => {
+test('Terminal reader payment and refund steps, Issuing authorization approve and dispute submit are destructive', () => {
   for (const p of [
     'terminal.readers.refundPayment', 'terminal.readers.processPaymentIntent',
-    'terminal.readers.confirmPaymentIntent', 'issuing.authorizations.approve',
+    'terminal.readers.confirmPaymentIntent', 'issuing.authorizations.approve', 'issuing.disputes.submit',
   ]) assert.equal(pathClass(p), 'destructive', p);
 });
 
@@ -122,4 +124,20 @@ test('reader card collection and setup, authorization decline and test helpers s
     'issuing.authorizations.update', 'issuing.authorizations.decline',
     'testHelpers.terminal.readers.presentPaymentMethod', 'testHelpers.issuing.authorizations.capture',
   ]) assert.equal(pathClass(p), 'mutating', p);
+});
+
+test('no unreviewed mutating operation in Terminal or Issuing', () => {
+  assertNoUnreviewedMutating(/^(terminal|issuing)\./, new Set([
+    'terminal.configurations.create', 'terminal.configurations.update',
+    'terminal.connectionTokens.create', 'terminal.locations.create', 'terminal.locations.update',
+    'terminal.onboardingLinks.create', 'terminal.readers.create', 'terminal.readers.update',
+    'terminal.readers.collectInputs', 'terminal.readers.collectPaymentMethod',
+    'terminal.readers.processSetupIntent', 'terminal.readers.setReaderDisplay',
+    'issuing.authorizations.update', 'issuing.authorizations.decline',
+    'issuing.cards.update', // can cancel a card for good, but the key is a plain update and no money moves
+    'issuing.cardholders.create', 'issuing.cardholders.update',
+    'issuing.disputes.create', 'issuing.disputes.update',
+    'issuing.personalizationDesigns.create', 'issuing.personalizationDesigns.update',
+    'issuing.tokens.update', 'issuing.transactions.update',
+  ]));
 });
