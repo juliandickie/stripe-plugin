@@ -18,6 +18,8 @@ The dispatcher is reflective; never add per-endpoint code. To track new Stripe e
 
 Safety classification is action-name plus the frozen DESTRUCTIVE override list in src/classify.js. Adding a money-mover means adding it there with a test.
 
+A bump that adds a mutating operation fails test/classify.test.js until a person reviews it. Add its key to DESTRUCTIVE if it takes money or cannot be undone, otherwise add its full path to test/fixtures/reviewed-mutating.json, in sorted order, with a reason only if the call is borderline.
+
 ## Releasing
 
 A version lives in exactly two files, `.claude-plugin/plugin.json` and `package.json`, and they must match. Nothing else may hold a copy: `src/mcp_shim_server.js` reads the manifest, and `test/manifest.test.js` fails if a quoted version literal reappears or the two manifests diverge. Move the CHANGELOG's `## Unreleased` content under a `## <version> - <date>` heading in the same commit; a released version with no CHANGELOG section fails the same test file.
