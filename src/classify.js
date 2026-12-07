@@ -33,6 +33,13 @@ const DESTRUCTIVE = Object.freeze([
   'charges.capture',
   'invoices.pay',
   'topups.create',
+  // Money moved in or out through Treasury (V1) and money management (V2).
+  // Keys use the last path segment, so each entry covers both the V1 and the V2 resource.
+  'outboundPayments.create', 'outboundPayments.cancel',
+  'outboundTransfers.create', 'outboundTransfers.cancel',
+  'inboundTransfers.create', 'inboundTransfers.cancel',
+  'creditReversals.create', 'debitReversals.create',
+  'payoutIntents.create', 'payoutIntents.confirm', 'payoutIntents.cancel',
 ]);
 const _dest = new Set(DESTRUCTIVE);
 
