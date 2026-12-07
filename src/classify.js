@@ -34,12 +34,15 @@ const DESTRUCTIVE = Object.freeze([
   'invoices.pay',
   'topups.create',
   // Money moved in or out through Treasury (V1) and money management (V2).
-  // Keys use the last path segment, so each entry covers both the V1 and the V2 resource.
+  // Keys use the last path segment, so an entry covers every resource with that segment
+  // (outboundPayments and inboundTransfers exist in both V1 and V2, the rest in one).
   'outboundPayments.create', 'outboundPayments.cancel',
   'outboundTransfers.create', 'outboundTransfers.cancel',
   'inboundTransfers.create', 'inboundTransfers.cancel',
   'creditReversals.create', 'debitReversals.create',
   'payoutIntents.create', 'payoutIntents.confirm', 'payoutIntents.cancel',
+  // Cannot be undone, and forwarding_settings can sweep the remaining balance to another bank account.
+  'financialAccounts.close',
   // Terminal reader payment and refund steps.
   'readers.refundPayment', 'readers.processPaymentIntent', 'readers.confirmPaymentIntent',
   // Issuing: approving an authorization holds funds. A submitted dispute cannot be withdrawn through the API,
