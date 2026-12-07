@@ -51,6 +51,17 @@ const DESTRUCTIVE = Object.freeze([
   // (Stripe Support can, within 24 hours of submission), and on a Treasury account Stripe creates a
   // DebitReversal after submission.
   'authorizations.approve', 'disputes.submit',
+  // Takes money in the call. A Climate order is paid from the Stripe balance at once. subscriptions.create tries
+  // the first payment by default, so it charges only when one is due, and the key cannot tell that from a trial.
+  'charges.create', 'subscriptions.create', 'orders.create',
+  // Cannot be undone. Stripe says so for paymentMethods.detach, the two verificationSessions steps, alerts.archive
+  // and subscriptions.migrate. subscriptionSchedules.cancel cancels the subscription, like subscriptions.cancel.
+  // accounts.close ends all use of a V2 account, and the docs state no undo and the map has no reopen call.
+  'paymentMethods.detach', 'subscriptionSchedules.cancel', 'accounts.close',
+  'verificationSessions.cancel', 'verificationSessions.redact', 'alerts.archive', 'subscriptions.migrate',
+  // Listed on judgement. orders.cancel loses the fees. creditGrants.voidGrant has no un-void call in the map, but
+  // the docs do not say it is final. incrementAuthorization raises a hold, like confirm and authorizations.approve.
+  'orders.cancel', 'creditGrants.voidGrant', 'paymentIntents.incrementAuthorization',
 ]);
 const _dest = new Set(DESTRUCTIVE);
 
