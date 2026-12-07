@@ -160,3 +160,31 @@ test('no unreviewed mutating operation in Terminal or Issuing', () => {
     'issuing.transactions.update',
   ]));
 });
+
+// Operations outside the family sweeps that take money or cannot be undone. Each full path names the one
+// operation its key was checked against. Removing a key from DESTRUCTIVE fails the first test below.
+const moneyOrOneWay = [
+  'charges.create', 'subscriptions.create', 'climate.orders.create',
+  'paymentMethods.detach', 'subscriptionSchedules.cancel', 'v2.core.accounts.close',
+  'identity.verificationSessions.cancel', 'identity.verificationSessions.redact', 'billing.alerts.archive',
+  'subscriptions.migrate',
+  // Judgement calls, see the comment in src/classify.js.
+  'climate.orders.cancel', 'billing.creditGrants.voidGrant', 'paymentIntents.incrementAuthorization',
+];
+
+test('operations that take money or cannot be undone, outside the family sweeps, are destructive', () => {
+  for (const p of moneyOrOneWay) assert.equal(pathClass(p), 'destructive', p);
+});
+
+test('each of those keys matches exactly one operation in the API map', () => {
+  // A key is the last path segment plus the action, so a second resource with the same pair would be caught
+  // by the entry too. A bump that adds one fails here, so a person decides whether it belongs on the list.
+  // If it does, add its full path to moneyOrOneWay. If it does not, the key cannot stay on the list.
+  const map = require('../assets/stripe-api-map.json');
+  const keyOf = (p) => map[p].resource.split('.').pop() + '.' + map[p].action;
+  for (const p of moneyOrOneWay) {
+    const hits = Object.keys(map).filter((q) => map[q].action !== 'initialize' && keyOf(q) === keyOf(p));
+    const unlisted = hits.filter((q) => !moneyOrOneWay.includes(q));
+    assert.deepEqual(unlisted, [], 'the key ' + keyOf(p) + ' also reaches an operation nobody has reviewed: ' + unlisted.join(', '));
+  }
+});
