@@ -86,10 +86,14 @@ test('no unreviewed mutating operation in Treasury (V1) or money management (V2)
   const map = require('../assets/stripe-api-map.json');
   const checkedNotMoneyMovement = new Set([
     'treasury.financialAccounts.create',
-    // forwarding_settings on update only stages a sweep destination. The money moves at close, which is destructive.
+    // forwarding_settings on update should only stage a sweep destination, with the money moving at close, which
+    // is destructive. The SDK type docs say so, and this is not confirmed against Stripe.
     'treasury.financialAccounts.update',
     'treasury.financialAccounts.updateFeatures',
     'v2.moneyManagement.financialAccounts.update', 'v2.moneyManagement.financialAddresses.create',
+    // Registers a payout destination, and the payout that uses it is still a destructive call. The update docs
+    // limit an existing payout method to card expiry changes. The create docs are silent on that limit. SDK type
+    // docs only, not confirmed against Stripe. Move create and update to DESTRUCTIVE if Stripe allows more.
     'v2.moneyManagement.outboundSetupIntents.create', 'v2.moneyManagement.outboundSetupIntents.update',
     'v2.moneyManagement.outboundSetupIntents.cancel',
     'v2.moneyManagement.payoutIntents.refreshFxQuote',
