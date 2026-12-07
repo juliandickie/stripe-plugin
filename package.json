@@ -11,7 +11,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "stripe": "23.0.1"
+    "stripe": "23.2.0"
   },
   "scripts": {
     "test": "node --test test/*.test.js",
