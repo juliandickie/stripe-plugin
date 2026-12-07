@@ -40,6 +40,9 @@ const DESTRUCTIVE = Object.freeze([
   'inboundTransfers.create', 'inboundTransfers.cancel',
   'creditReversals.create', 'debitReversals.create',
   'payoutIntents.create', 'payoutIntents.confirm', 'payoutIntents.cancel',
+  // Terminal reader payment and refund steps, and approval of an Issuing authorization (a hold on funds).
+  'readers.refundPayment', 'readers.processPaymentIntent', 'readers.confirmPaymentIntent',
+  'authorizations.approve',
 ]);
 const _dest = new Set(DESTRUCTIVE);
 

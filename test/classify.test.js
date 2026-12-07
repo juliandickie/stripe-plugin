@@ -104,3 +104,26 @@ test('no unreviewed mutating operation in Treasury (V1) or money management (V2)
     .filter((p) => !checkedNotMoneyMovement.has(p));
   assert.deepEqual(unreviewed, [], 'add to DESTRUCTIVE if it moves money, otherwise to checkedNotMoneyMovement: ' + unreviewed.join(', '));
 });
+
+// Classify by full API map path, and fail if the path was renamed or removed upstream.
+const pathClass = (p) => {
+  const o = require('../assets/stripe-api-map.json')[p];
+  assert.ok(o, 'not in the API map (renamed or removed upstream?): ' + p);
+  return classify(o.resource.split('.').pop(), o.action);
+};
+
+test('Terminal reader payment and refund steps and Issuing authorization approve are destructive', () => {
+  for (const p of [
+    'terminal.readers.refundPayment', 'terminal.readers.processPaymentIntent',
+    'terminal.readers.confirmPaymentIntent', 'issuing.authorizations.approve',
+  ]) assert.equal(pathClass(p), 'destructive', p);
+});
+
+test('reader card collection and setup, authorization decline and test helpers stay mutating', () => {
+  for (const p of [
+    'terminal.readers.collectPaymentMethod', 'terminal.readers.processSetupIntent',
+    'terminal.readers.collectInputs', 'terminal.readers.setReaderDisplay',
+    'issuing.authorizations.update', 'issuing.authorizations.decline',
+    'testHelpers.terminal.readers.presentPaymentMethod', 'testHelpers.issuing.authorizations.capture',
+  ]) assert.equal(pathClass(p), 'mutating', p);
+});
