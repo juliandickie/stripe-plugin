@@ -61,16 +61,18 @@ const pathClass = (p) => {
 // A bump can add operations that move money, and DESTRUCTIVE is typed by hand. Every non-read
 // operation in a family must be destructive, or be named in `checked` as reviewed and not money movement.
 // `initialize` is an internal SDK helper on every resource, so it is skipped.
-// Top-level `testHelpers.*` paths are outside the sweeps on purpose (test mode only). A `testHelpers`
-// segment under `v2.moneyManagement` is inside the money management sweep.
+// `testHelpers.*` and `v2.testHelpers.*` paths are outside the sweeps on purpose (test mode only).
+// `v2.moneyManagement.testHelpers.*` is inside the money management sweep.
+// Not covered: a POST named list* or retrieve*, which classify() reads as a read. The map's httpMethod
+// is derived from the action name, so it cannot catch that.
 const assertNoUnreviewedMutating = (family, checked) => {
   const map = require('../assets/stripe-api-map.json');
-  const inFamily = Object.keys(map).filter((p) => family.test(p) && map[p].action !== 'initialize');
-  const unreviewed = inFamily.filter((p) => pathClass(p) === 'mutating' && !checked.has(p));
+  const unreviewed = Object.keys(map)
+    .filter((p) => family.test(p) && map[p].action !== 'initialize' && pathClass(p) === 'mutating')
+    .filter((p) => !checked.has(p));
   assert.deepEqual(unreviewed, [], 'add to DESTRUCTIVE if it moves money, otherwise name it as checked: ' + unreviewed.join(', '));
-  // classify() reads any action starting with list or retrieve as a read, so a POST with such a name would run ungated.
-  const misread = inFamily.filter((p) => pathClass(p) === 'read' && map[p].httpMethod !== 'GET');
-  assert.deepEqual(misread, [], 'classified as a read but not a GET, so it would run ungated: ' + misread.join(', '));
+  const stale = [...checked].filter((p) => pathClass(p) !== 'mutating');
+  assert.deepEqual(stale, [], 'named as checked but no longer mutating, so remove it from the checked set: ' + stale.join(', '));
 };
 
 test('Treasury (V1) and money management (V2) money movement is destructive, and each path exists in the API map', () => {
