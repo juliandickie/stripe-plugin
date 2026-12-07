@@ -41,6 +41,8 @@ const DESTRUCTIVE = Object.freeze([
   'inboundTransfers.create', 'inboundTransfers.cancel',
   'creditReversals.create', 'debitReversals.create',
   'payoutIntents.create', 'payoutIntents.confirm', 'payoutIntents.cancel',
+  // confirmation_method defaults to automatic, so a pending payout needs no confirm, and update can still change its destination and date.
+  'payoutIntents.update',
   // Cannot be undone, and forwarding_settings can sweep the remaining balance to another bank account.
   'financialAccounts.close',
   // Terminal reader payment and refund steps.

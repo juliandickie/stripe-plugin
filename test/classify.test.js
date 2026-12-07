@@ -85,6 +85,7 @@ test('Treasury (V1) and money management (V2) money movement is destructive, and
     'v2.moneyManagement.outboundPayments.create', 'v2.moneyManagement.outboundPayments.cancel',
     'v2.moneyManagement.payoutIntents.create', 'v2.moneyManagement.payoutIntents.confirm',
     'v2.moneyManagement.payoutIntents.cancel',
+    'v2.moneyManagement.payoutIntents.update', // pending payouts need no confirm, and update can change where and when they go
     'v2.moneyManagement.inboundTransfers.create',
   ];
   for (const p of moneyMovers) assert.equal(pathClass(p), 'destructive', p);
@@ -93,7 +94,6 @@ test('Treasury (V1) and money management (V2) money movement is destructive, and
 test('reads, test helpers and quote refreshes in those families stay below destructive', () => {
   assert.equal(classify('outboundPayments', 'list'), 'read');
   assert.equal(classify('payoutIntents', 'retrieve'), 'read');
-  assert.equal(classify('payoutIntents', 'update'), 'mutating');
   assert.equal(classify('payoutIntents', 'refreshFxQuote'), 'mutating');
   assert.equal(classify('outboundPayments', 'post'), 'mutating');
   assert.equal(classify('financialAddresses', 'credit'), 'mutating');
@@ -101,19 +101,24 @@ test('reads, test helpers and quote refreshes in those families stay below destr
 
 test('no unreviewed mutating operation in Treasury (V1) or money management (V2)', () => {
   const checkedNotMoneyMovement = new Set([
-    'treasury.financialAccounts.create', 'treasury.financialAccounts.update',
+    'treasury.financialAccounts.create',
+    // forwarding_settings on update should only stage a sweep destination, with the money moving at close, which
+    // is destructive. The SDK type docs say so, and this is not confirmed against Stripe.
+    'treasury.financialAccounts.update',
     'treasury.financialAccounts.updateFeatures',
     'v2.moneyManagement.financialAccounts.update', 'v2.moneyManagement.financialAddresses.create',
+    // Registers a payout destination, and the payout that uses it is still a destructive call. The update docs
+    // limit an existing payout method to card expiry changes. The create docs are silent on that limit. SDK type
+    // docs only, not confirmed against Stripe. Move create and update to DESTRUCTIVE if Stripe allows more.
     'v2.moneyManagement.outboundSetupIntents.create', 'v2.moneyManagement.outboundSetupIntents.update',
     'v2.moneyManagement.outboundSetupIntents.cancel',
-    // Can change the destination of a pending payout, but the money moves only at confirm, which is
-    // destructive. Same as paymentIntents.update, which is also mutating.
-    'v2.moneyManagement.payoutIntents.update',
     'v2.moneyManagement.payoutIntents.refreshFxQuote',
     'v2.moneyManagement.payoutIntents.refreshRecipientVerification',
     'v2.moneyManagement.payoutMethods.archive', 'v2.moneyManagement.payoutMethods.unarchive',
     'v2.moneyManagement.recipientVerifications.create',
-    'v2.moneyManagement.recipientVerifications.acknowledge', // clears a payee name warning, moves no money
+    // Acknowledges a verification result, including a no_match. It moves no money: the payout that uses it is
+    // still a destructive create, update or confirm.
+    'v2.moneyManagement.recipientVerifications.acknowledge',
     'v2.moneyManagement.transactions.update', 'v2.moneyManagement.transactions.refreshRegulatoryReceipt',
     'v2.moneyManagement.testHelpers.financialAddresses.credit', // test mode only
   ]);
