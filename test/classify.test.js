@@ -58,6 +58,7 @@ test('Treasury (V1) and money management (V2) money movement is destructive, and
     'treasury.outboundTransfers.create', 'treasury.outboundTransfers.cancel',
     'treasury.inboundTransfers.create', 'treasury.inboundTransfers.cancel',
     'treasury.creditReversals.create', 'treasury.debitReversals.create',
+    'treasury.financialAccounts.close', // cannot be undone, and forwarding_settings can sweep the balance out
     'v2.moneyManagement.outboundPayments.create', 'v2.moneyManagement.outboundPayments.cancel',
     'v2.moneyManagement.payoutIntents.create', 'v2.moneyManagement.payoutIntents.confirm',
     'v2.moneyManagement.payoutIntents.cancel',
@@ -86,14 +87,17 @@ test('no unreviewed mutating operation in Treasury (V1) or money management (V2)
   const checkedNotMoneyMovement = new Set([
     'treasury.financialAccounts.create', 'treasury.financialAccounts.update',
     'treasury.financialAccounts.updateFeatures',
-    'treasury.financialAccounts.close', // cannot be undone, but moves no money
     'v2.moneyManagement.financialAccounts.update', 'v2.moneyManagement.financialAddresses.create',
     'v2.moneyManagement.outboundSetupIntents.create', 'v2.moneyManagement.outboundSetupIntents.update',
     'v2.moneyManagement.outboundSetupIntents.cancel',
-    'v2.moneyManagement.payoutIntents.update', 'v2.moneyManagement.payoutIntents.refreshFxQuote',
+    // Can change the destination of a pending payout, but the money moves only at confirm, which is
+    // destructive. Same as paymentIntents.update, which is also mutating.
+    'v2.moneyManagement.payoutIntents.update',
+    'v2.moneyManagement.payoutIntents.refreshFxQuote',
     'v2.moneyManagement.payoutIntents.refreshRecipientVerification',
     'v2.moneyManagement.payoutMethods.archive', 'v2.moneyManagement.payoutMethods.unarchive',
-    'v2.moneyManagement.recipientVerifications.create', 'v2.moneyManagement.recipientVerifications.acknowledge',
+    'v2.moneyManagement.recipientVerifications.create',
+    'v2.moneyManagement.recipientVerifications.acknowledge', // clears a payee name warning, moves no money
     'v2.moneyManagement.transactions.update', 'v2.moneyManagement.transactions.refreshRegulatoryReceipt',
     'v2.moneyManagement.testHelpers.financialAddresses.credit', // test mode only
   ]);
