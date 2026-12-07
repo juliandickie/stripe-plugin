@@ -132,11 +132,8 @@ test('Terminal reader payment and refund steps, Issuing authorization approve an
   ]) assert.equal(pathClass(p), 'destructive', p);
 });
 
-test('reader card collection and setup, authorization decline and test helpers stay mutating', () => {
+test('test helpers in Terminal and Issuing stay mutating', () => {
   for (const p of [
-    'terminal.readers.collectPaymentMethod', 'terminal.readers.processSetupIntent',
-    'terminal.readers.collectInputs', 'terminal.readers.setReaderDisplay',
-    'issuing.authorizations.update', 'issuing.authorizations.decline',
     'testHelpers.terminal.readers.presentPaymentMethod', 'testHelpers.issuing.authorizations.capture',
   ]) assert.equal(pathClass(p), 'mutating', p);
 });

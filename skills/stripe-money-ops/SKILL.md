@@ -8,7 +8,7 @@ allowed-tools: Bash Read
 
 # Stripe Money Operations
 
-These operations are irreversible. The one exception is a submitted Issuing dispute, which only Stripe Support can withdraw, within 24 hours. The engine classifies them destructive and will require an explicit confirmation preview, and in live mode prior `--arm-live` plus a vetting token (see step 3).
+These operations cannot be undone through the API. Stripe Support can withdraw a submitted Issuing dispute, but only within 24 hours of submission. The engine classifies these operations destructive and will require an explicit confirmation preview, and in live mode prior `--arm-live` plus a vetting token (see step 3).
 
 ## Procedure
 
