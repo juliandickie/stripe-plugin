@@ -42,7 +42,8 @@ const DESTRUCTIVE = Object.freeze([
   'payoutIntents.create', 'payoutIntents.confirm', 'payoutIntents.cancel',
   // Terminal reader payment and refund steps.
   'readers.refundPayment', 'readers.processPaymentIntent', 'readers.confirmPaymentIntent',
-  // Issuing: approving an authorization holds funds, and a submitted dispute cannot be withdrawn.
+  // Issuing: approving an authorization holds funds. A submitted dispute cannot be withdrawn through the API,
+  // and on a Treasury account Stripe creates a DebitReversal after submission.
   'authorizations.approve', 'disputes.submit',
 ]);
 const _dest = new Set(DESTRUCTIVE);

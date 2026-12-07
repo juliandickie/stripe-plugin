@@ -61,6 +61,7 @@ const pathClass = (p) => {
 // A bump can add operations that move money, and DESTRUCTIVE is typed by hand. Every non-read
 // operation in a family must be destructive, or be named in `checked` as reviewed and not money movement.
 // `initialize` is an internal SDK helper on every resource, so it is skipped.
+// `testHelpers.*` paths are outside the sweeps on purpose (test mode only).
 const assertNoUnreviewedMutating = (family, checked) => {
   const map = require('../assets/stripe-api-map.json');
   const unreviewed = Object.keys(map)
@@ -133,11 +134,16 @@ test('no unreviewed mutating operation in Terminal or Issuing', () => {
     'terminal.onboardingLinks.create', 'terminal.readers.create', 'terminal.readers.update',
     'terminal.readers.collectInputs', 'terminal.readers.collectPaymentMethod',
     'terminal.readers.processSetupIntent', 'terminal.readers.setReaderDisplay',
-    'issuing.authorizations.update', 'issuing.authorizations.decline',
-    'issuing.cards.update', // can cancel a card for good, but the key is a plain update and no money moves
+    'issuing.authorizations.update',
+    'issuing.authorizations.decline', // deprecated like approve, but it blocks a spend rather than moving money
+    // A plain `update` stays mutating even when it can do something one-way, because the key cannot
+    // tell a harmless edit from that one.
+    'issuing.cards.update', // can cancel a card for good, no money moves
+    'issuing.tokens.update', // can set the status to deleted, no money moves
     'issuing.cardholders.create', 'issuing.cardholders.update',
-    'issuing.disputes.create', 'issuing.disputes.update',
+    'issuing.disputes.create', // makes an unsubmitted dispute, the Treasury DebitReversal comes at submit
+    'issuing.disputes.update',
     'issuing.personalizationDesigns.create', 'issuing.personalizationDesigns.update',
-    'issuing.tokens.update', 'issuing.transactions.update',
+    'issuing.transactions.update',
   ]));
 });
