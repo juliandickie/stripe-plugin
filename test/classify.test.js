@@ -51,8 +51,14 @@ test('payment-execution ops are destructive (capture/confirm/pay settle real mon
   assert.equal(classify('topups', 'create'), 'destructive');
 });
 
+// Classify by full API map path, and fail if the path was renamed or removed upstream.
+const pathClass = (p) => {
+  const o = require('../assets/stripe-api-map.json')[p];
+  assert.ok(o, 'not in the API map (renamed or removed upstream?): ' + p);
+  return classify(o.resource.split('.').pop(), o.action);
+};
+
 test('Treasury (V1) and money management (V2) money movement is destructive, and each path exists in the API map', () => {
-  const map = require('../assets/stripe-api-map.json');
   const moneyMovers = [
     'treasury.outboundPayments.create', 'treasury.outboundPayments.cancel',
     'treasury.outboundTransfers.create', 'treasury.outboundTransfers.cancel',
@@ -63,10 +69,7 @@ test('Treasury (V1) and money management (V2) money movement is destructive, and
     'v2.moneyManagement.payoutIntents.cancel',
     'v2.moneyManagement.inboundTransfers.create',
   ];
-  for (const p of moneyMovers) {
-    assert.ok(map[p], 'not in the API map (renamed or removed upstream?): ' + p);
-    assert.equal(classify(map[p].resource.split('.').pop(), map[p].action), 'destructive', p);
-  }
+  for (const p of moneyMovers) assert.equal(pathClass(p), 'destructive', p);
 });
 
 test('reads, test helpers and quote refreshes in those families stay below destructive', () => {
@@ -99,18 +102,11 @@ test('no unreviewed mutating operation in Treasury (V1) or money management (V2)
   ]);
   const unreviewed = Object.entries(map)
     .filter(([p, o]) => /^(treasury|v2\.moneyManagement)\./.test(p) && o.action !== 'initialize')
-    .filter(([, o]) => classify(o.resource.split('.').pop(), o.action) === 'mutating')
+    .filter(([p]) => pathClass(p) === 'mutating')
     .map(([p]) => p)
     .filter((p) => !checkedNotMoneyMovement.has(p));
   assert.deepEqual(unreviewed, [], 'add to DESTRUCTIVE if it moves money, otherwise to checkedNotMoneyMovement: ' + unreviewed.join(', '));
 });
-
-// Classify by full API map path, and fail if the path was renamed or removed upstream.
-const pathClass = (p) => {
-  const o = require('../assets/stripe-api-map.json')[p];
-  assert.ok(o, 'not in the API map (renamed or removed upstream?): ' + p);
-  return classify(o.resource.split('.').pop(), o.action);
-};
 
 test('Terminal reader payment and refund steps and Issuing authorization approve are destructive', () => {
   for (const p of [
