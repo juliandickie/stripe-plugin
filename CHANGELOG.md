@@ -2,7 +2,7 @@
 
 All notable changes to the stripe plugin are recorded here.
 
-## Unreleased
+## 0.3.0 - 2026-12-07
 
 - Breaking - bumped the pinned stripe-node SDK from 22.6.1, the version in 0.2.1, to 23.2.0 (22.6.2 on 2026-09-09, a patch that rejects empty webhook signing secrets, then 23.0.0 on 2026-09-30, 23.0.1 on 2026-10-22, 23.1.0 on 2026-10-29, 23.2.0 on 2026-11-18). The pinned Stripe API version moves from 2026-08-26.dahlia to 2026-11-18.endive (2026-09-30.endive in 23.0.0, 2026-10-28.endive in 23.1.0), and because the dispatcher is reflective every call now goes out on 2026-11-18.endive unless `--api-version` overrides it. Endive removes `payment_method_types` from Checkout Sessions, PaymentIntents, SetupIntents and Elements, deprecates the payment request button, and enforces billing address collection for non-EEA SEPA Direct Debit. Pass `--api-version 2026-08-26.dahlia` for a call that still needs the old behaviour. The upstream changelog marks no breaking change in 23.0.1, 23.1.0 or 23.2.0.
 - Breaking - the engine now needs Node.js 20 or later (`engines.node` was `>=18`), because stripe-node 23 drops Node 18.
