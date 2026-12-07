@@ -61,13 +61,16 @@ const pathClass = (p) => {
 // A bump can add operations that move money, and DESTRUCTIVE is typed by hand. Every non-read
 // operation in a family must be destructive, or be named in `checked` as reviewed and not money movement.
 // `initialize` is an internal SDK helper on every resource, so it is skipped.
-// `testHelpers.*` paths are outside the sweeps on purpose (test mode only).
+// Top-level `testHelpers.*` paths are outside the sweeps on purpose (test mode only). A `testHelpers`
+// segment under `v2.moneyManagement` is inside the money management sweep.
 const assertNoUnreviewedMutating = (family, checked) => {
   const map = require('../assets/stripe-api-map.json');
-  const unreviewed = Object.keys(map)
-    .filter((p) => family.test(p) && map[p].action !== 'initialize' && pathClass(p) === 'mutating')
-    .filter((p) => !checked.has(p));
+  const inFamily = Object.keys(map).filter((p) => family.test(p) && map[p].action !== 'initialize');
+  const unreviewed = inFamily.filter((p) => pathClass(p) === 'mutating' && !checked.has(p));
   assert.deepEqual(unreviewed, [], 'add to DESTRUCTIVE if it moves money, otherwise name it as checked: ' + unreviewed.join(', '));
+  // classify() reads any action starting with list or retrieve as a read, so a POST with such a name would run ungated.
+  const misread = inFamily.filter((p) => pathClass(p) === 'read' && map[p].httpMethod !== 'GET');
+  assert.deepEqual(misread, [], 'classified as a read but not a GET, so it would run ungated: ' + misread.join(', '));
 };
 
 test('Treasury (V1) and money management (V2) money movement is destructive, and each path exists in the API map', () => {

@@ -45,8 +45,9 @@ const DESTRUCTIVE = Object.freeze([
   'financialAccounts.close',
   // Terminal reader payment and refund steps.
   'readers.refundPayment', 'readers.processPaymentIntent', 'readers.confirmPaymentIntent',
-  // Issuing: approving an authorization holds funds. A submitted dispute cannot be withdrawn through the API,
-  // and on a Treasury account Stripe creates a DebitReversal after submission.
+  // Issuing: approving an authorization holds funds. A submitted dispute cannot be withdrawn through the API
+  // (Stripe Support can, within 24 hours), and on a Treasury account Stripe creates a DebitReversal after
+  // submission.
   'authorizations.approve', 'disputes.submit',
 ]);
 const _dest = new Set(DESTRUCTIVE);

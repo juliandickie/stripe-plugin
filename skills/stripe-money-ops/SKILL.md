@@ -1,6 +1,6 @@
 ---
 name: stripe-money-ops
-description: Irreversible Stripe money operations - refunds, payouts, transfers, Treasury and money management payments and transfers, subscription cancels, deletes. User-invoked only. This skill is intentionally excluded from automatic model invocation because these operations move real money and cannot be undone.
+description: Irreversible Stripe money operations - refunds, payouts, transfers, Treasury and money management payments and transfers, Terminal reader payments and refunds, Issuing authorization approvals and dispute submissions, subscription cancels, deletes. User-invoked only. This skill is intentionally excluded from automatic model invocation because these operations move real money and cannot be undone.
 disable-model-invocation: true
 user-invocable: true
 allowed-tools: Bash Read
