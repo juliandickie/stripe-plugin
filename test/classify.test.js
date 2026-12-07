@@ -51,8 +51,31 @@ test('payment-execution ops are destructive (capture/confirm/pay settle real mon
   assert.equal(classify('topups', 'create'), 'destructive');
 });
 
-test('Treasury (V1) and money management (V2) money movement is destructive, and each path exists in the API map', () => {
+// Classify by full API map path, and fail if the path was renamed or removed upstream.
+const pathClass = (p) => {
+  const o = require('../assets/stripe-api-map.json')[p];
+  assert.ok(o, 'not in the API map (renamed or removed upstream?): ' + p);
+  return classify(o.resource.split('.').pop(), o.action);
+};
+
+// A bump can add operations that move money, and DESTRUCTIVE is typed by hand. Every non-read
+// operation in a family must be destructive, or be named in `checked` as reviewed and not money movement.
+// `initialize` is an internal SDK helper on every resource, so it is skipped.
+// `testHelpers.*` and `v2.testHelpers.*` paths are outside the sweeps on purpose (test mode only).
+// `v2.moneyManagement.testHelpers.*` is inside the money management sweep.
+// Not covered: a POST named list* or retrieve*, which classify() reads as a read. The map's httpMethod
+// is derived from the action name, so it cannot catch that.
+const assertNoUnreviewedMutating = (family, checked) => {
   const map = require('../assets/stripe-api-map.json');
+  const unreviewed = Object.keys(map)
+    .filter((p) => family.test(p) && map[p].action !== 'initialize' && pathClass(p) === 'mutating')
+    .filter((p) => !checked.has(p));
+  assert.deepEqual(unreviewed, [], 'add to DESTRUCTIVE if it moves money, otherwise name it as checked: ' + unreviewed.join(', '));
+  const stale = [...checked].filter((p) => pathClass(p) !== 'mutating');
+  assert.deepEqual(stale, [], 'named as checked but no longer mutating, so remove it from the checked set: ' + stale.join(', '));
+};
+
+test('Treasury (V1) and money management (V2) money movement is destructive, and each path exists in the API map', () => {
   const moneyMovers = [
     'treasury.outboundPayments.create', 'treasury.outboundPayments.cancel',
     'treasury.outboundTransfers.create', 'treasury.outboundTransfers.cancel',
@@ -65,10 +88,7 @@ test('Treasury (V1) and money management (V2) money movement is destructive, and
     'v2.moneyManagement.payoutIntents.update', // pending payouts need no confirm, and update can change where and when they go
     'v2.moneyManagement.inboundTransfers.create',
   ];
-  for (const p of moneyMovers) {
-    assert.ok(map[p], 'not in the API map (renamed or removed upstream?): ' + p);
-    assert.equal(classify(map[p].resource.split('.').pop(), map[p].action), 'destructive', p);
-  }
+  for (const p of moneyMovers) assert.equal(pathClass(p), 'destructive', p);
 });
 
 test('reads, test helpers and quote refreshes in those families stay below destructive', () => {
@@ -79,11 +99,7 @@ test('reads, test helpers and quote refreshes in those families stay below destr
   assert.equal(classify('financialAddresses', 'credit'), 'mutating');
 });
 
-// A bump can add operations that move money, and the list above is typed by hand. Every non-read
-// operation in these two families must be destructive, or be named here as checked and not money movement.
-// `initialize` is an internal SDK helper on every resource, so it is skipped.
 test('no unreviewed mutating operation in Treasury (V1) or money management (V2)', () => {
-  const map = require('../assets/stripe-api-map.json');
   const checkedNotMoneyMovement = new Set([
     'treasury.financialAccounts.create',
     // forwarding_settings on update should only stage a sweep destination, with the money moving at close, which
@@ -106,10 +122,41 @@ test('no unreviewed mutating operation in Treasury (V1) or money management (V2)
     'v2.moneyManagement.transactions.update', 'v2.moneyManagement.transactions.refreshRegulatoryReceipt',
     'v2.moneyManagement.testHelpers.financialAddresses.credit', // test mode only
   ]);
-  const unreviewed = Object.entries(map)
-    .filter(([p, o]) => /^(treasury|v2\.moneyManagement)\./.test(p) && o.action !== 'initialize')
-    .filter(([, o]) => classify(o.resource.split('.').pop(), o.action) === 'mutating')
-    .map(([p]) => p)
-    .filter((p) => !checkedNotMoneyMovement.has(p));
-  assert.deepEqual(unreviewed, [], 'add to DESTRUCTIVE if it moves money, otherwise to checkedNotMoneyMovement: ' + unreviewed.join(', '));
+  assertNoUnreviewedMutating(/^(treasury|v2\.moneyManagement)\./, checkedNotMoneyMovement);
+});
+
+test('Terminal reader payment and refund steps, Issuing authorization approve and dispute submit are destructive', () => {
+  for (const p of [
+    'terminal.readers.refundPayment', 'terminal.readers.processPaymentIntent',
+    'terminal.readers.confirmPaymentIntent', 'issuing.authorizations.approve', 'issuing.disputes.submit',
+  ]) assert.equal(pathClass(p), 'destructive', p);
+});
+
+test('test helpers in Terminal and Issuing stay mutating', () => {
+  for (const p of [
+    'testHelpers.terminal.readers.presentPaymentMethod', 'testHelpers.issuing.authorizations.capture',
+  ]) assert.equal(pathClass(p), 'mutating', p);
+});
+
+test('no unreviewed mutating operation in Terminal or Issuing', () => {
+  assertNoUnreviewedMutating(/^(terminal|issuing)\./, new Set([
+    'terminal.configurations.create', 'terminal.configurations.update',
+    'terminal.connectionTokens.create', 'terminal.locations.create', 'terminal.locations.update',
+    'terminal.onboardingLinks.create', 'terminal.readers.create', 'terminal.readers.update',
+    'terminal.readers.collectInputs',
+    'terminal.readers.collectPaymentMethod', // reads the card and stops before confirmation, the charge is confirmPaymentIntent
+    'terminal.readers.processSetupIntent', 'terminal.readers.setReaderDisplay',
+    'issuing.authorizations.update',
+    'issuing.authorizations.decline', // deprecated like approve, but it blocks a spend rather than moving money
+    // No money moves in these two, so they stay mutating: listing `cards.update` would flag every metadata
+    // edit as IRREVERSIBLE. A plain update that moves or redirects money still goes on DESTRUCTIVE, as
+    // `payoutIntents.update` does.
+    'issuing.cards.update', // can cancel a card for good, no money moves
+    'issuing.tokens.update', // can set the status to deleted, no money moves
+    'issuing.cardholders.create', 'issuing.cardholders.update',
+    'issuing.disputes.create', // makes an unsubmitted dispute, the Treasury DebitReversal comes at submit
+    'issuing.disputes.update',
+    'issuing.personalizationDesigns.create', 'issuing.personalizationDesigns.update',
+    'issuing.transactions.update',
+  ]));
 });

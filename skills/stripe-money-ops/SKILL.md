@@ -1,6 +1,6 @@
 ---
 name: stripe-money-ops
-description: Irreversible Stripe money operations - refunds, payouts, transfers, Treasury and money management payments and transfers, subscription cancels, deletes. User-invoked only. This skill is intentionally excluded from automatic model invocation because these operations move real money and cannot be undone.
+description: Irreversible Stripe money operations - refunds, payouts, transfers, Treasury and money management payments and transfers, Terminal reader payments and refunds, Issuing authorization approvals and dispute submissions, subscription cancels, deletes. User-invoked only. This skill is intentionally excluded from automatic model invocation because these operations move or hold real money and cannot be undone through the API.
 disable-model-invocation: true
 user-invocable: true
 allowed-tools: Bash Read
@@ -8,7 +8,7 @@ allowed-tools: Bash Read
 
 # Stripe Money Operations
 
-These operations are irreversible. The engine classifies them destructive and will require an explicit confirmation preview, and in live mode prior `--arm-live` plus a vetting token (see step 3).
+These operations cannot be undone through the API. Stripe Support can withdraw a submitted Issuing dispute, but only within 24 hours of submission. The engine classifies these operations destructive and will require an explicit confirmation preview, and in live mode prior `--arm-live` plus a vetting token (see step 3).
 
 ## Procedure
 

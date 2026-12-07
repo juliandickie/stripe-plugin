@@ -45,6 +45,12 @@ const DESTRUCTIVE = Object.freeze([
   'payoutIntents.update',
   // Cannot be undone, and forwarding_settings can sweep the remaining balance to another bank account.
   'financialAccounts.close',
+  // Terminal reader payment and refund steps.
+  'readers.refundPayment', 'readers.processPaymentIntent', 'readers.confirmPaymentIntent',
+  // Issuing: approving an authorization holds funds. A submitted dispute cannot be withdrawn through the API
+  // (Stripe Support can, within 24 hours of submission), and on a Treasury account Stripe creates a
+  // DebitReversal after submission.
+  'authorizations.approve', 'disputes.submit',
 ]);
 const _dest = new Set(DESTRUCTIVE);
 
