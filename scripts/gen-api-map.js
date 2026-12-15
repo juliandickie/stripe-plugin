@@ -56,6 +56,7 @@ const seenObjs = new WeakSet(); // guard object-identity cycles (e.g. shared nam
 function walk(node, prefix) {
   for (const key of Object.keys(node)) {
     if (key.startsWith('_') || key === 'lastResponse') continue;
+    if (node === client && key === 'v1') continue; // since 23.3.0 an alias of the top-level services; walking it first would rename them all
     let val;
     try { val = node[key]; } catch (e) { continue; }
     if (val === client) continue; // class-name-independent guard against the namespace .stripe back-reference (prevents the walk exploding)
