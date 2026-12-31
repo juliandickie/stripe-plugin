@@ -2,6 +2,12 @@
 
 All notable changes to the stripe plugin are recorded here.
 
+## Unreleased
+
+- Bumped the pinned stripe-node SDK from 23.3.0 to 23.4.0. The pinned Stripe API version moves from 2026-11-18.endive to 2026-12-16.endive, so every call goes out on the new version unless `--api-version` overrides it. The upstream changelog marks no breaking change. The one tightening is in response types: the Pix `bank_transaction_id` and the five `pix_display_qr_code` fields are now always present.
+- Regenerated the API map: 855 operations (was 817), 38 added, none removed or changed, and the arity of all 817 existing operations is unchanged. Added: `terminal.deployPlans.*`, `terminal.deviceAssets.*`, `terminal.deviceAssetVersions.*` and `terminal.deviceDeployGroups.*` (software rollouts to Terminal readers), `v2.signals.accountActivities.*`, `v2.signals.accountEvaluations.*` and `v2.signals.accountSignals.*`, and `v2.core.accounts.reject` and `.unreject`. New instance operations have arity 3 and new collection operations have arity 2, so the missing-id guard covers them.
+- `v2.core.accounts.reject` is destructive at once, because the existing `accounts.reject` key matches it. So are the two new `del` operations. Of the other 16 new operations that change data, `terminal.deployPlans.activate` and `terminal.deployPlans.advance` are now destructive, because they push software to live card readers and the API map has a pause but no call that takes a rollout back. The other 14 were reviewed and stay mutating. None of the 16 moves money.
+
 ## 0.3.3 - 2026-12-15
 
 - Bumped the pinned stripe-node SDK from 23.2.0 to 23.3.0. The pinned Stripe API version stays 2026-11-18.endive, so every call goes out as before. The regenerated API map holds the same 817 operations, and the arity of every callable operation is unchanged (only `v2.core.events.addFetchRelatedObjectIfNeeded`, an SDK-internal helper, went from 1 to 2, which the missing-id guard treats the same).

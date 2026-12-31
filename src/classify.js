@@ -47,6 +47,8 @@ const DESTRUCTIVE = Object.freeze([
   'financialAccounts.close',
   // Terminal reader payment and refund steps.
   'readers.refundPayment', 'readers.processPaymentIntent', 'readers.confirmPaymentIntent',
+  // Push software to live card readers. The map has a pause but no call that takes a rollout back.
+  'deployPlans.activate', 'deployPlans.advance',
   // Issuing: approving an authorization holds funds. A submitted dispute cannot be withdrawn through the API
   // (Stripe Support can, within 24 hours of submission), and on a Treasury account Stripe creates a
   // DebitReversal after submission.
