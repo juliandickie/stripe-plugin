@@ -290,7 +290,8 @@ test('the shim refuses arguments it does not know, and every live call', async (
   const s = setup();
   const call = (more) => handleCall(Object.assign({resource: 'refunds', action: 'create', params: {charge: 'ch_1'}, confirm: true, accounts_file: s.reg}, more),
     {env: s.env, stripeFactory: () => assert.fail('must not build a client')});
-  for (const more of [{amount: 500}, {acount: 'other'}, {data: {amount: 500}}, {live: true}, {arm_live: true}]) {
+  for (const more of [{amount: 500}, {acount: 'other'}, {data: {amount: 500}}, {live: true}, {arm_live: true},
+    {account: ''}, {idempotency_key: ' '}, {bulk_ids: []}]) {
     const r = await call(more);
     assert.equal(r.exitCode, EXIT.USAGE, JSON.stringify(more));
     assert.match(r.stdout, /Nothing was sent/);
