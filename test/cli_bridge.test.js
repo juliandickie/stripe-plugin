@@ -20,5 +20,5 @@ test('trigger is blocked in live mode only', () => {
 
 test('resolveCliBinary builds the pinned data-dir path', () => {
   const p = resolveCliBinary({CLAUDE_PLUGIN_DATA: '/data'}, '1.31.0');
-  assert.equal(p, '/data/stripe-cli/1.31.0/stripe');
+  assert.equal(p, require('node:path').join('/data', 'stripe-cli', '1.31.0', 'stripe'));
 });

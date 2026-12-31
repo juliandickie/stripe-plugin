@@ -1,0 +1,2 @@
+# Git for Windows can turn line endings into CRLF, and a script with those does not start.
+* text=auto eol=lf
