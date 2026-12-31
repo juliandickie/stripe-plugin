@@ -18,7 +18,7 @@ function pickKey(acct, live) {
 // so a live key filed under test_secret_key would skip every one of them.
 function assertKeyMode(key, account, field, live) {
   const mode = live ? 'live' : 'test';
-  if (key.indexOf('_' + mode + '_') >= 0) return key;
+  if (new RegExp('^[sr]k_(org_)?' + mode + '_').test(key)) return key;
   throw new Error('account "' + account + '": ' + field + ' does not resolve to a ' + mode
     + '-mode key (sk_' + mode + '_ or rk_' + mode + '_). Correct the reference in the registry.');
 }

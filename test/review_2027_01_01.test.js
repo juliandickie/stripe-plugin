@@ -277,12 +277,13 @@ test('a key must say the mode it is filed under, for both slots and for Connect'
     c: {type: 'connect', platform: 'a', connected_account: 'acct_1'}
   }};
   for (const name of ['a', 'c']) {
-    for (const K of ['sk_live_x', 'rk_live_x', 'sk_org_x']) {
+    for (const K of ['sk_live_x', 'rk_live_x', 'sk_org_x', 'pk_test_x']) {
       assert.throws(() => resolveAccount(reg, name, {live: false, env: {K}}), /"a": test_secret_key/);
     }
     _resetCache();
     assert.throws(() => resolveAccount(reg, name, {live: true, env: {}, opRunner: () => ({status: 0, stdout: 'sk_test_x'})}), /"a": live_secret_key/);
     assert.equal(resolveAccount(reg, name, {live: false, env: {K: 'rk_test_x'}}).apiKey, 'rk_test_x');
+    assert.equal(resolveAccount(reg, name, {live: false, env: {K: 'sk_org_test_x'}}).apiKey, 'sk_org_test_x');
   }
   _resetCache();
 });
