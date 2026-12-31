@@ -20,7 +20,7 @@ function readArmed(env) {
 }
 
 function isArmed(account, env, now) {
-  return isFresh(readArmed(env)[account], env, now);
+  return isFresh(readArmed(env)[account], now);
 }
 
 function arm(account, env, now) {

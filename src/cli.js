@@ -4,7 +4,7 @@ const {resolveRegistryPath, loadRegistry} = require('./registry');
 const {resolveAccount, expandAccounts, isFanOut} = require('./resolver');
 const {classify} = require('./classify');
 const {isArmed, arm} = require('./arming');
-const {issue: issueVet, useToken, canonicalKey, ttlSeconds} = require('./vetting');
+const {issue: issueVet, useToken, canonicalKey, TTL_SECONDS} = require('./vetting');
 const {BRIDGE_FLAGS} = require('./cli_bridge');
 const {needsScopeReview, scopeReview} = require('./bulk');
 const {camelizePath, resolveMethod, callStripe} = require('./dispatch');
@@ -89,19 +89,27 @@ function unexpected(extra) {
 
 function unvetted() {
   return {exitCode: EXIT.UNVETTED, stdout: 'REFUSED: this live command carries no vetting token, so no permission gate '
-    + 'approved it. An approval covers one exact command, once. Inside Claude Code, run it as one plain command with '
-    + 'nothing before or after it, and approve the prompt. If that is what you did, start a new session, because the '
-    + 'plugin passes its settings on at the start. In a terminal, run `stripe-x vet` followed by the whole command first.'};
+    + 'approved it. An approval covers one exact command, once, and it ends ' + TTL_SECONDS + ' seconds after the question '
+    + 'appears. Another shell command at the same moment, also one from a subagent, cancels it. Inside Claude Code, run the '
+    + 'command again and approve it. Write it on its own, with nothing before or after it, no ~ or variable, and no $ or '
+    + 'backslash in double quotes. If a plain command is refused twice, start a new session. In a terminal, run '
+    + '`stripe-x vet` followed by the whole command first.'};
 }
 
-function armed(accountName, env) {
-  return {exitCode: EXIT.ARMED, stdout: 'ARMED: live mode armed for "' + accountName + '" for ' + ttlSeconds(env)
+// With no --account the default decides, and that can differ between Claude Code
+// and a terminal. The person who approves must see where the money moves.
+function noAccount() {
+  return {exitCode: EXIT.USAGE, stdout: 'Usage error: a live write needs --account <name>. Nothing was sent to Stripe.'};
+}
+
+function armed(accountName) {
+  return {exitCode: EXIT.ARMED, stdout: 'ARMED: live mode armed for "' + accountName + '" for ' + TTL_SECONDS
     + ' seconds. Re-run with --live --confirm to execute.'};
 }
 
-function notArmed(accountName, env) {
+function notArmed(accountName) {
   return {exitCode: EXIT.ARM, stdout: 'REFUSED: live mode not armed for "' + accountName + '". Re-run with --arm-live to arm it for '
-    + ttlSeconds(env) + ' seconds.'};
+    + TTL_SECONDS + ' seconds.'};
 }
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -170,11 +178,12 @@ async function run(argv, ctx) {
       return {exitCode: EXIT.USAGE,
         stdout: 'Usage error: stripe-x vet requires --live (vetting gates live operations only).'};
     }
+    if (!a.account) return noAccount();
     issueVet(env, key);
     return {exitCode: EXIT.OK,
       stdout: 'VETTED: ' + (a.armLive ? 'arming of' : a.confirm ? 'execution of' : 'preview of') + ' "' + a.resource + '.'
-        + a.action + '" in LIVE mode on account "' + (a.account || '(default)') + '" is authorised for the next '
-        + ttlSeconds(env) + ' seconds. This token authorises that exact command only, once.'};
+        + a.action + '" in LIVE mode on account "' + a.account + '" is authorised for the next '
+        + TTL_SECONDS + ' seconds. This token authorises that exact command only, once.'};
   }
   if (a.resource === 'help') {
     const fs = require('node:fs');
@@ -215,6 +224,7 @@ async function run(argv, ctx) {
 
   const segment = camelizePath(a.resource).split('.').pop();
   const cls = classify(segment, a.action);
+  if (a.live && !a.account && (a.armLive || cls !== 'read')) return noAccount();
   let names;
   try {
     names = expandAccounts(reg, a.account || reg.default_account);
@@ -246,7 +256,7 @@ async function run(argv, ctx) {
     // Deliberately does not resolve the secret: arming is a local act and
     // resolving here would cost a second 1Password approval per operation.
     arm(names[0], env);
-    return armed(names[0], env);
+    return armed(names[0]);
   }
 
   if (isFanOut(names) && cls !== 'read') {
@@ -271,8 +281,8 @@ async function run(argv, ctx) {
     // the path that actually constructs a Stripe client.
     const accountName = names[0];
     const mode = a.live ? 'live' : 'test';
-    if (a.live && (cls === 'mutating' || cls === 'destructive')) {
-      if (!isArmed(accountName, env)) return notArmed(accountName, env);
+    if (a.live) {
+      if (!isArmed(accountName, env)) return notArmed(accountName);
       if (!useToken(env, key)) return unvetted();
     }
     if (a.bulkIds && a.bulkIds.length) {
@@ -396,6 +406,7 @@ async function runCliBridge(a, key, env, ctx) {
   // bridge call costs no 1Password read, matching run()'s behaviour.
   const accountName = a.account || reg.default_account;
   const cls = classifyCliSub(sub);
+  if (a.live && !a.account && (a.armLive || cls !== 'read')) return noAccount();
 
   if (a.armLive) {
     if (!a.live) {
@@ -404,12 +415,12 @@ async function runCliBridge(a, key, env, ctx) {
     }
     if (!useToken(env, key)) return unvetted();
     arm(accountName, env);
-    return armed(accountName, env);
+    return armed(accountName);
   }
 
   if (cls !== 'read') {
     if (a.live) {
-      if (!isArmed(accountName, env)) return notArmed(accountName, env);
+      if (!isArmed(accountName, env)) return notArmed(accountName);
       if (!useToken(env, key)) return unvetted();
     }
     if (!a.confirm) {

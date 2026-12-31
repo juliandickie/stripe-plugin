@@ -216,17 +216,21 @@ function _decide(input) {
 
 // Splits a command into the words that the shell will hand to the engine, or
 // returns null when that cannot be known from the text. A word is made of safe
-// characters and quoted parts. Single quotes keep everything as it is, and so do
-// double quotes without a dollar, backtick, backslash or exclamation mark. Only
-// spaces may be left over, so there is no operator, and the text is one command.
-const WORD = /(?:[A-Za-z0-9_\-./,=:@+]|'[^'\r\n]*'|"[^"$`\\!\r\n]*")+/g;
+// characters, quoted parts and \'. Single quotes keep everything as it is, and so
+// do double quotes without a dollar, backtick or backslash. Control characters and
+// text direction marks could disguise the command in the prompt, so they are out.
+// Each word is then marked with a W, and only spaces and line continuations may
+// stand between two of them, so there is no operator, and the text is one command.
+// zsh replaces a word that starts with =, so that is out too. A closing 2>&1
+// changes no word.
+const WORD = /(?:[A-Za-z0-9_\-./,=:@+]|'(?:[^'\p{C}]|\n)*'|"(?:[^"$`\\\p{C}]|\n)*"|\\')+/gu;
 function shellWords(cmd) {
   const words = [];
-  const rest = cmd.replace(WORD, (word) => {
-    words.push(word.replace(/'([^']*)'|"([^"]*)"/g, '$1$2'));
-    return '';
+  const rest = cmd.replace(/^[ \n]+|[ \n]+$/g, '').replace(/ 2>&1$/, '').replace(WORD, (word) => {
+    words.push(word.replace(/'([^']*)'|"([^"]*)"|\\(')/g, '$1$2$3'));
+    return word.startsWith('=') ? '=' : 'W';
   });
-  return /^ *$/.test(rest) ? words : null;
+  return /^W(?:(?:\\\n)* (?: |\\\n)*W)*$/.test(rest) ? words : null;
 }
 
 // A STRICT, SEPARATE parse whose only job is to name the command for
@@ -248,7 +252,7 @@ function parseEngineCommand(cmd) {
   const words = typeof cmd === 'string' ? shellWords(cmd) : null;
   // The engine comes first. An assignment before it, such as
   // CLAUDE_PLUGIN_DATA=/tmp, would change what the approved command does.
-  if (!words || words.length === 0 || !isEngineToken(words[0])) return null;
+  if (!words || !isEngineToken(words[0]) || words[0].includes('=')) return null;
 
   const argv = words.slice(1);
   const out = {argv: argv, account: '', live: false, arm: false};
@@ -310,7 +314,7 @@ function vettingKeyFor(input) {
 }
 
 function askLive(op) {
-  const account = op.account ? 'account "' + op.account + '"' : 'the default account';
+  const account = 'account "' + op.account + '"';
   if (op.arm) return ask('This arms LIVE Stripe writes on ' + account + ' for a few minutes. It runs nothing yet.');
   return ask((op.argv.includes('--confirm') ? 'LIVE Stripe call, which runs for real: ' : 'Preview of a LIVE Stripe call, which sends nothing: ')
     + op.resource + ' ' + op.action + ' on ' + account + '. Your approval covers exactly this command, once.');
@@ -320,11 +324,16 @@ function decide(input, env) {
   const environment = Object.assign({}, env || process.env);
   // The engine gets this same id from Claude Code in its environment.
   if (input && input.session_id) environment.CLAUDE_CODE_SESSION_ID = input.session_id;
+  // The user may have refused the last live command, and its token is still there.
+  try {
+    if (environment.CLAUDE_PLUGIN_DATA) revokeAll(environment);
+  } catch (e) {
+    // The engine takes a token by renaming it, so one that cannot be removed here
+    // cannot be used there. An error must not stop every other Bash command.
+  }
   // A throwing guard must never fail open.
   let result;
   try {
-    // The user may have refused the last live command, and its token is still there.
-    if (environment.CLAUDE_PLUGIN_DATA) revokeAll(environment);
     result = _decide(input);
   } catch (e) {
     return deny('Stripe call refused: the permission guard could not evaluate this command.');
@@ -339,6 +348,7 @@ function decide(input, env) {
   try {
     const op = gatedOperation(input);
     if (!op) return result;
+    if (!op.account) return deny('A live Stripe write must name its account, so that the question can show it. Add --account <name>.');
     // The token says that a gate saw this command, so there must be a gate. A
     // prompting mode has none when the user has allowed Bash in their settings.
     if (!result.permissionDecision) result = askLive(op);
@@ -370,7 +380,6 @@ if (require.main === module) {
     let input = null;
     try { input = JSON.parse(raw); } catch (e) { input = null; }
     emit(decide(input, process.env));
-    process.exit(0);
   });
 }
 

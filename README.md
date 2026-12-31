@@ -36,19 +36,21 @@ stripe-x refunds create --account idd --data charge=ch_1 --live --confirm
 ```
 
 - **An approval covers one exact command, once.** Every argument counts: the account, the target, each `--data` field, `--confirm`, and everything after `cli`. An approved refund of `ch_1` cannot refund `ch_2`, and it cannot run twice.
-- **An approval and an arming both last 5 minutes.**
+- **A live write must name its account** with `--account`, so that the question shows it.
+- **An approval and an arming both last 5 minutes.** For an approval, that starts when the question appears.
 - **Live writes work in default, plan and accept-edits mode only.** In auto, don't-ask and bypass mode the guard refuses them.
-- **Write the command on its own.** Quotes are fine. With anything before or after it, such as `cd folder &&` or a pipe, or with a variable in it, there is no approval and the engine refuses (exit code 15).
+- **Write the command on its own.** Quotes, several lines and a closing `2>&1` are fine. With anything else before or after it, such as `cd folder &&` or a pipe, or with a variable or `~` in it, there is no approval and the engine refuses (exit code 15).
+- **Run nothing else at that moment.** Any other shell command, also one from a subagent, cancels an approval that is waiting. Run the live command again then.
 
-In a terminal there is no guard, so approve each command yourself: run `stripe-x vet` followed by the whole command, and then the command. `vet` needs a real terminal.
+In a terminal there is no guard, so approve each command yourself: run `stripe-x vet` followed by the whole command, and then the command. `vet` needs a real terminal. The plugin settings do not reach a terminal, so add `--accounts-file`.
 
 How it works: the guard writes a vetting token for the command that it read, and the engine looks for a token for the arguments that it received. Neither tells the other anything, so a command that the shell puts together at run time has no token.
 
-Two limits worth stating plainly. The guard writes the token before you answer, because no hook runs after an approval. A token that nothing used is dropped at the next Bash command, so a later command cannot use the approval of one that you refused. A program that is already running could use it before then. And the terminal check in `stripe-x vet` shows that a terminal is there, not that a person is: tools such as `script` and `expect` defeat it.
+Two limits worth stating plainly. The guard writes the token before you answer, because no hook runs after an approval. A token that nothing used is dropped as soon as Claude starts another shell command or skill, so a later command cannot use the approval of one that you refused. A program that is already running could use it before then, and so could a shell command inside a skill that you type by name. And the terminal check in `stripe-x vet` shows that a terminal is there, not that a person is: tools such as `script` and `expect` defeat it.
 
 ## Settings
 
-The plugin settings `accounts_file`, `default_account` and `bulk_threshold` reach the engine through a `SessionStart` hook. Start a new session after you change one, or after you install the plugin. `default_account` in the settings comes before `default_account` in the registry.
+The plugin settings `accounts_file`, `default_account` and `bulk_threshold` reach the engine through a `SessionStart` hook. Start a new session after you change one, or after you install the plugin. `default_account` in the settings comes before `default_account` in the registry. The optional MCP shim does not get these settings.
 
 ## What you get
 
@@ -64,4 +66,4 @@ stripe-node 23.4.0, Stripe API 2026-12-16.endive, Node 20 or later, Stripe CLI p
 
 ## Security
 
-No secrets in the repo. Two hooks: `SessionStart` installs the npm dependency, provisions the Stripe CLI, and passes the plugin's folder and settings to Bash commands in the variable `STRIPE_X_ENV`; `PreToolUse` asks before every live stripe-x write (see Safety above), and gates all stripe-x calls whenever Claude Code is in a permission mode that would not otherwise prompt - `auto`, `dontAsk`, `bypassPermissions`, or any unrecognised mode. Review before installing.
+No secrets in the repo. Two hooks: `SessionStart` installs the npm dependency, provisions the Stripe CLI, and passes the plugin's folder and settings to Bash commands in the variable `STRIPE_X_ENV`; `PreToolUse` runs before every Bash, PowerShell and skill call. It asks before every live stripe-x write (see Safety above), and gates all stripe-x calls whenever Claude Code is in a permission mode that would not otherwise prompt - `auto`, `dontAsk`, `bypassPermissions`, or any unrecognised mode. Review before installing.

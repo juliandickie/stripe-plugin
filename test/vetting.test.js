@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {issue, isVetted, useToken, tokenPath, canonicalKey, DEFAULT_TTL_SECONDS} = require('../src/vetting');
+const {issue, isVetted, useToken, tokenPath, canonicalKey, TTL_SECONDS} = require('../src/vetting');
 
 function dataDir() {
   const d = path.join(os.tmpdir(), 'vet-' + Math.random().toString(16).slice(2));
@@ -11,7 +11,7 @@ function dataDir() {
   return d;
 }
 
-const TTL_MS = DEFAULT_TTL_SECONDS * 1000;
+const TTL_MS = TTL_SECONDS * 1000;
 
 // The commands most of these tests are about.
 const key = (command) => canonicalKey(command.split(' '));
@@ -161,20 +161,21 @@ test('absent session id does not collide with a caller who pins the literal stri
   assert.equal(isVetted(absent, REFUND, now), false);
 });
 
-test('CLAUDE_PLUGIN_OPTION_VET_TTL is honoured', () => {
-  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's1', CLAUDE_PLUGIN_OPTION_VET_TTL: '10'};
-  const now = 1_000_000;
-  issue(env, REFUND, now);
-  assert.equal(isVetted(env, REFUND, now + 10_000), true);
-  assert.equal(isVetted(env, REFUND, now + 10_001), false);
-});
-
-test('a non-numeric CLAUDE_PLUGIN_OPTION_VET_TTL falls back to the default', () => {
-  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's1', CLAUDE_PLUGIN_OPTION_VET_TTL: 'notanumber'};
-  const now = 1_000_000;
-  issue(env, REFUND, now);
-  assert.equal(isVetted(env, REFUND, now + TTL_MS), true);
-  assert.equal(isVetted(env, REFUND, now + TTL_MS + 1), false);
+test('when several processes use one token at the same moment, one wins', async () => {
+  // Deleting the file told two of them that they had it, on macOS.
+  const {spawn} = require('node:child_process');
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 'race'};
+  const keys = Array.from({length: 300}, (_, i) => canonicalKey(['refunds', 'create', String(i)]));
+  keys.forEach((k) => issue(env, k));
+  const start = Date.now() + 1000;
+  const code = `const {useToken} = require(${JSON.stringify(require.resolve('../src/vetting'))}); const [env, keys, start] = JSON.parse(process.argv[1]);
+    while (Date.now() < start); let won = 0; for (const k of keys) if (useToken(env, k)) won++; process.stdout.write(String(won));`;
+  const won = await Promise.all([1, 2, 3].map(() => new Promise((done) => {
+    let out = '';
+    spawn(process.execPath, ['-e', code, JSON.stringify([env, keys, start])]).on('close', () => done(Number(out))).stdout.on('data', (d) => { out += d; });
+  })));
+  assert.equal(won.reduce((a, b) => a + b), keys.length, String(won));
+  assert.deepEqual(fs.readdirSync(path.join(env.CLAUDE_PLUGIN_DATA, 'stripe-x', 'vetting')), []);
 });
 
 test('issue writes atomically (no leftover .tmp files)', () => {

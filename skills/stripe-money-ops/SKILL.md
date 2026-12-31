@@ -18,9 +18,9 @@ These operations cannot be undone through the API. Stripe Support can withdraw a
 
 3. Only after explicit user approval in the same turn, re-run with `--confirm`. A live operation is three separate calls, and Claude Code asks the user before each one: arm with `--live --arm-live` (it arms the account for 5 minutes and exits, exit 14), preview with `--live` alone (step 2 above), then execute with `--live --confirm`.
 
-   - Write the whole command each time, on its own, with nothing before or after it. No `cd`, no pipe, no variable. Quotes are fine. An approval covers one exact command, once.
+   - Write the whole command each time, on its own, with `--account` and with nothing before or after it. No `cd`, no pipe, no variable, no `~`. Quotes are fine. An approval covers one exact command, once. Run no other command at the same time, also not in a subagent, because that cancels the approval.
 
-   - Exit 15 means that no approval matched this exact command. Run it again as one plain command. If it was one already, ask the user to start a new session.
+   - Exit 15 means that no approval matched this exact command. Run it again as one plain command. If a plain command is refused twice, ask the user to start a new session.
 
    - Exit 12 means that the 5 minutes are over. Arm again.
 

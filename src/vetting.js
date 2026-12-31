@@ -32,15 +32,17 @@
 // Where the two sides disagree about a key, the engine refuses. Divergence
 // therefore costs a false refusal, never a false authorisation.
 //
-// A token works once and expires after ttlSeconds().
+// A token works once and expires after TTL_SECONDS.
 //
 // Tokens come from exactly two places:
 //   1. The PreToolUse guard, whenever it reads a stripe-x command that the
 //      engine will gate, and does not deny it. It always asks the user then.
 //      The token is written before the user answers, because no hook runs
 //      after an approval. So the guard first drops the unused tokens of the
-//      session, at every Bash command, and a later command cannot use the
-//      token of one that the user refused.
+//      session, whenever Claude starts a shell command or a skill, and a later
+//      command cannot use the token of one that the user refused. Two commands
+//      at the same moment can therefore cost a false refusal, also when one of
+//      them comes from a subagent.
 //   2. `stripe-x vet <the whole command>`, which requires a TTY. Claude Code's
 //      Bash tool has no controlling terminal, so an agent cannot mint a token
 //      this way, while a human at a terminal can. Treat the TTY requirement as
@@ -51,7 +53,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {stateDir, sessionId} = require('./session');
 
-const DEFAULT_TTL_SECONDS = 300;
+// For a token, and for live arming too.
+const TTL_SECONDS = 300;
 
 // Bumped if the key's meaning ever changes, so tokens minted by an older build
 // can never satisfy a newer one.
@@ -72,17 +75,12 @@ function tokenPath(env, key) {
   return {dir: dir, file: path.join(dir, sessionId(env) + '.' + key + '.json')};
 }
 
-function ttlSeconds(env) {
-  const parsed = parseInt(env.CLAUDE_PLUGIN_OPTION_VET_TTL || String(DEFAULT_TTL_SECONDS), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_TTL_SECONDS;
-}
-
-// Also the lifetime of live arming. `now` is injectable so tests can exercise
-// expiry without sleeping. A time in the future is not fresh, so a clock skew
-// or a crafted file cannot mint a permanent approval.
-function isFresh(stamp, env, now) {
+// `now` is injectable so tests can exercise expiry without sleeping. A time in
+// the future is not fresh, so a clock skew or a crafted file cannot mint a
+// permanent approval.
+function isFresh(stamp, now) {
   const at = typeof now === 'number' ? now : Date.now();
-  return Number.isFinite(stamp) && stamp <= at && at - stamp <= ttlSeconds(env) * 1000;
+  return Number.isFinite(stamp) && stamp <= at && at - stamp <= TTL_SECONDS * 1000;
 }
 
 function issue(env, key, now) {
@@ -105,19 +103,21 @@ function isVetted(env, key, now) {
   } catch (e) {
     return false;
   }
-  return parsed.key === key && isFresh(parsed.issued, env, now);
+  return parsed.key === key && isFresh(parsed.issued, now);
 }
 
-// One approval runs once. The unlink also decides between two processes that
-// race for the same token.
+// One approval runs once. A rename has one winner when two processes race for the
+// token. Deleting it does not: on macOS both can be told that they deleted it.
 function useToken(env, key, now) {
   if (!isVetted(env, key, now)) return false;
+  const file = tokenPath(env, key).file;
   try {
-    fs.unlinkSync(tokenPath(env, key).file);
-    return true;
+    fs.renameSync(file, file + '.used');
   } catch (e) {
     return false;
   }
+  fs.rmSync(file + '.used', {force: true});
+  return true;
 }
 
 // Drops every token of this session that nothing has used.
@@ -129,4 +129,4 @@ function revokeAll(env) {
   }
 }
 
-module.exports = {issue, isVetted, useToken, revokeAll, isFresh, tokenPath, canonicalKey, ttlSeconds, DEFAULT_TTL_SECONDS, KEY_VERSION};
+module.exports = {issue, isVetted, useToken, revokeAll, isFresh, tokenPath, canonicalKey, TTL_SECONDS, KEY_VERSION};

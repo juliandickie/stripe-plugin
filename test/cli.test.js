@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {run, EXIT} = require('../src/cli');
 const {arm} = require('../src/arming');
+const {issue, canonicalKey} = require('../src/vetting');
 
 function setup(accounts) {
   const dir = path.join(os.tmpdir(), 'cli-' + Math.random().toString(16).slice(2));
@@ -226,6 +227,22 @@ test('a refund approval names its charge, which is in --data', async () => {
   assert.deepEqual(refunded, [{charge: 'ch_1'}]);
 });
 
+test('a live write needs --account, whatever the default is, and a live read does not', async () => {
+  const s = setup(ACCOUNTS);
+  const rec = [];
+  const ctx = live(s, 'sess-noaccount', rec);
+  arm('idd', ctx.env);
+  for (const args of [['customers', 'del', '--id', 'cus_1', '--live', '--confirm'], ['customers', 'list', '--live', '--arm-live'], ['cli', 'post', '/v1/refunds', '--live', '--confirm']]) {
+    const full = args.concat('--accounts-file', s.regPath);
+    issue(ctx.env, canonicalKey(full));
+    const r = await run(full, ctx);
+    assert.equal(r.exitCode, 2, args.join(' '));
+    assert.match(r.stdout, /needs --account/);
+  }
+  assert.equal(rec.length, 0);
+  assert.equal((await run(['customers', 'list', '--live', '--accounts-file', s.regPath], ctx)).exitCode, 0);
+});
+
 test('live arming expires, for the engine and for the bridge', async () => {
   const s = setup(ACCOUNTS);
   const rec = [];
@@ -304,6 +321,7 @@ test('stripe-x vet refuses a command that it cannot name, and one that is not li
   for (const [args, why] of [
     [[], /exactly one command/i],
     [['customers', 'del', '--account', 'idd'], /requires --live/],
+    [['customers', 'del', '--live'], /needs --account/],
     [['customers', 'del', 'cus_1', '--live'], /not recognised: cus_1/],
     [['customers', 'del', '--live', '--amount', '5'], /not recognised: --amount 5/],
   ]) {

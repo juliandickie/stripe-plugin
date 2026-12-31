@@ -23,8 +23,8 @@ function session(settings) {
   const start = require('../hooks/hooks.json').hooks.SessionStart[0].hooks[1];
   const started = spawnSync(start.command, start.args.map((x) => x.replace('${CLAUDE_PLUGIN_ROOT}', ROOT)), {env: hookEnv, encoding: 'utf8'});
   assert.equal(started.status, 0, started.stderr);
-  const [, value] = fs.readFileSync(envFile, 'utf8').match(/^export STRIPE_X_ENV='([^]*)'\n$/);
-  const bashEnv = Object.assign({}, shared, {STRIPE_X_ENV: value.replaceAll("'\\''", "'")});
+  const [, value] = fs.readFileSync(envFile, 'utf8').match(/^\nexport STRIPE_X_ENV='([^]*)'\n$/);
+  const bashEnv = Object.assign({}, shared, {STRIPE_X_ENV: value.replaceAll(`'"'"'`, "'")});
   return {
     dir, envFile,
     guard: (args) => JSON.parse(spawnSync(process.execPath, [path.join(ROOT, 'hooks', 'pretooluse-stripe-guard.js')], {env: hookEnv, encoding: 'utf8',
@@ -40,7 +40,7 @@ test('a live write goes from the prompt to the engine: arm, preview, and then on
     assert.equal(s.guard(args).hookSpecificOutput.permissionDecision, 'ask', args);
     return s.engine(args);
   };
-  const refund = 'refunds create --live --data charge=ch_1';
+  const refund = 'refunds create --account idd --live --data charge=ch_1';
   assert.equal(s.engine(refund + ' --arm-live').status, 15, 'no prompt, no arming');
   const arm = step(refund + ' --arm-live');
   assert.equal(arm.status, 14, arm.stdout);
@@ -65,6 +65,7 @@ test('the bulk_threshold setting reaches the engine', () => {
 
 test('the settings survive a real shell', {skip: process.platform === 'win32'}, () => {
   const s = session();
+  fs.writeFileSync(s.envFile, 'export OTHER=1' + fs.readFileSync(s.envFile, 'utf8'));  // another plugin's hook, with no newline at its end
   const r = spawnSync('/bin/sh', ['-c', '. "$F" && "$NODE" "$ENGINE" customers create'], {encoding: 'utf8',
     env: Object.assign({}, NO_CLAUDE, {HOME: s.dir, F: s.envFile, NODE: process.execPath, ENGINE: path.join(ROOT, 'bin', 'stripe-x')})});
   assert.match(r.stdout, /account: idd\nmode: TEST/, r.stderr);

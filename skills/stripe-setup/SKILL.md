@@ -70,7 +70,7 @@ Any `op://` reference, for a test key or a live key, resolves through the 1Passw
    }
    ```
 
-5. Provision the Stripe CLI by running `${CLAUDE_PLUGIN_ROOT}/scripts/install-stripe-cli.sh`.
+5. Provision the Stripe CLI by running `CLAUDE_PLUGIN_DATA="${CLAUDE_PLUGIN_DATA}" ${CLAUDE_PLUGIN_ROOT}/scripts/install-stripe-cli.sh`.
 
 6. Validate each configured account with a cheap test-mode read:
    `${CLAUDE_PLUGIN_ROOT}/bin/stripe-x balance retrieve --account <name>`
