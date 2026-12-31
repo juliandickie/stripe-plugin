@@ -1,5 +1,6 @@
 'use strict';
 const {spawnSync} = require('node:child_process');
+const {scrubSecrets} = require('./errors');
 
 const OP_PREFIX = 'op://';
 const ENV_PREFIX = 'env:';
@@ -66,7 +67,7 @@ function _readFromOp(ref, opts) {
     throw new Error('1Password could not be run: ' + r.error.message);
   }
   if (!r || r.status !== 0) {
-    const detail = ((r && r.stderr) || '').trim() || 'op exited non-zero';
+    const detail = scrubSecrets(((r && r.stderr) || '').trim()) || 'op exited non-zero';
     if (/multiple accounts/i.test(detail)) {
       throw new Error('1Password reports multiple accounts. '
         + 'Set "op_account" on this registry entry to select one. Detail: ' + detail);
@@ -76,7 +77,7 @@ function _readFromOp(ref, opts) {
   // Only trailing line endings from `op read` are stripped; the secret is
   // otherwise kept byte for byte.
   const secret = String(r.stdout).replace(/[\r\n]+$/, '');
-  if (secret.length === 0) {
+  if (secret.trim().length === 0) {
     throw new Error('1Password returned an empty value for ' + ref + '.');
   }
   _cache.set(key, secret);
@@ -103,9 +104,9 @@ function resolveSecretRef(ref, opts) {
   }
   // Deliberately does NOT echo `ref`. Reaching this line means `ref` is
   // neither an op:// nor an env: reference, and the commonest cause is a
-  // raw Stripe key pasted into the registry, so `ref` IS the secret. The
-  // account and field names from assertRefAcceptable are the actionable
-  // detail; the value never is.
+  // raw Stripe key pasted into the registry, so `ref` IS the secret. This
+  // function is not told the account or field; assertRefAcceptable, which
+  // runs first on every registry path, names both.
   throw new Error('Unsupported secret reference. Use op://Vault/Item/field or env:NAME.');
 }
 

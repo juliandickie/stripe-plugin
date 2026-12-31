@@ -110,6 +110,15 @@ test('fan-out read tags results per account', async () => {
   assert.deepEqual(out.results.map((x) => x.account).sort(), ['acme', 'idd']);
 });
 
+test('fan-out read in live mode resolves each key through op', async () => {
+  const s = setup(ACCOUNTS);
+  const rec = [];
+  const r = await run(['customers', 'list', '--account', 'all', '--live', '--accounts-file', s.regPath],
+    {env: {CLAUDE_PLUGIN_DATA: s.dir}, stripeFactory: fakeFactory(rec), opRunner: OP});
+  assert.equal(r.exitCode, 0);
+  assert.deepEqual(rec.map((x) => x.apiKey), ['sk_live_idd', 'sk_live_idd']);
+});
+
 test('bulk write over threshold without --confirm-bulk returns scope review (exit 11)', async () => {
   const s = setup(ACCOUNTS);
   const ids = Array.from({length: 12}, (_, i) => 'cus_' + i).join(',');
@@ -623,8 +632,7 @@ test('cli trigger in test mode injects the resolved TEST key and runs once', asy
   assert.equal(r.exitCode, 0);
   assert.equal(calls.length, 1);
   assert.ok(calls[0].args.indexOf('trigger') >= 0, 'subcommand passed through');
-  assert.ok(calls[0].args.indexOf('--api-key') >= 0, '--api-key injected');
-  assert.ok(calls[0].args.indexOf('sk_test_idd') >= 0, 'resolved TEST key injected');
+  assert.equal(calls[0].opts.env.STRIPE_API_KEY, 'sk_test_idd', 'resolved TEST key injected');
 });
 
 // --- The bridge carries the engine's gates ---
@@ -698,7 +706,7 @@ test('cli live non-read armed AND vetted spawns exactly once with the LIVE key',
     {env: env, cliSpawn: recordingSpawn(calls), opRunner: OP});
   assert.equal(r.exitCode, 0);
   assert.equal(calls.length, 1);
-  assert.ok(calls[0].args.indexOf('sk_live_idd') >= 0, 'resolved LIVE key injected');
+  assert.equal(calls[0].opts.env.STRIPE_API_KEY, 'sk_live_idd', 'resolved LIVE key injected');
 });
 
 test('a bridge token does not authorise a different subcommand', async () => {
@@ -726,7 +734,7 @@ test('cli listen on a connect account injects platform key AND --stripe-account'
   assert.equal(r.exitCode, 0);
   assert.equal(calls.length, 1);
   const args = calls[0].args;
-  assert.ok(args.indexOf('--api-key') >= 0 && args.indexOf('sk_test_idd') >= 0, 'platform key injected');
+  assert.equal(calls[0].opts.env.STRIPE_API_KEY, 'sk_test_idd', 'platform key injected');
   assert.ok(args.indexOf('--stripe-account') >= 0 && args.indexOf('acct_ACME') >= 0, 'connected account injected');
 });
 

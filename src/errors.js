@@ -32,4 +32,4 @@ function aggregate(results) {
   return {ok: failed === 0, succeeded: succeeded, failed: failed, summary: summary, results: results};
 }
 
-module.exports = {mapStripeError, aggregate};
+module.exports = {mapStripeError, aggregate, scrubSecrets};

@@ -2,9 +2,8 @@
 'use strict';
 const {run} = require('../src/cli');
 run(process.argv.slice(2), {}).then((r) => {
-  process.stdout.write(r.stdout + '\n');
-  process.exit(r.exitCode);
+  // Exit from the callback: a bare process.exit() cuts piped output at 64 KB.
+  process.stdout.write(r.stdout + '\n', () => process.exit(r.exitCode));
 }).catch((e) => {
-  process.stdout.write(JSON.stringify({error: {message: e.message}}) + '\n');
-  process.exit(1);
+  process.stdout.write(JSON.stringify({error: {message: e.message}}) + '\n', () => process.exit(1));
 });

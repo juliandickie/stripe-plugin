@@ -1,7 +1,7 @@
 ---
 name: stripe-reports
 description: Stripe reporting and financial summaries. Use when the user asks for (1) a Reporting API report run, (2) a Sigma-style financial summary, (3) payout or balance-transaction reconciliation, or (4) a cross-account revenue snapshot. Reads run immediately; creating a report run is mutating and is confirmed.
-allowed-tools: Bash Read
+allowed-tools: Read
 ---
 
 # Stripe Reports

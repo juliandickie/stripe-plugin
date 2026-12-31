@@ -56,6 +56,8 @@ function listAccounts(env) {
 }
 
 async function handleCall(input, ctx) {
+  // The Stripe CLI writes straight to stdout, which here is the protocol stream.
+  if (input.resource === 'cli') return {exitCode: 2, stdout: 'The cli bridge is not available through the shim. Run stripe-x cli in a shell.'};
   return run(toArgv(input), ctx || {});
 }
 

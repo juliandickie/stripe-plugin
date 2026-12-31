@@ -1,7 +1,7 @@
 ---
 name: stripe-api
 description: Call any Stripe API endpoint. This skill should be used when the user asks to (1) read or look up any Stripe data (customers, charges, subscriptions, invoices, payment intents, balances, payouts, disputes, Connect accounts, Issuing, Treasury, Tax, Billing, Reporting, anything), (2) create or update Stripe objects, or (3) perform any Stripe operation by name. Covers the entire Stripe REST surface across all configured accounts.
-allowed-tools: Bash Read
+allowed-tools: Read
 ---
 
 # Stripe API
@@ -20,6 +20,12 @@ ${CLAUDE_PLUGIN_ROOT}/bin/stripe-x <resource.path> <action> \
 ```
 
 `resource.path` is the dotted SDK path in snake or camel case: `customers`, `checkout.sessions`, `issuing.cards`, `treasury.financial_accounts`, `reporting.report_runs`. `action` is `list`, `retrieve`, `create`, `update`, `del`, `search`, `cancel`, `capture`, and so on.
+
+An operation on a child object needs both ids, parent first: `customers deleteSource --id cus_123,card_456`.
+
+Repeat `--data 'key[]=value'` to build a list. Use `--params` or `--data`, never both. The engine refuses a flag it does not know, and nothing is sent.
+
+`--all` stops with an error at 10000 records. Narrow the list by date, or pass `--limit`.
 
 ## Rules
 

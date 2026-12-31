@@ -11,31 +11,62 @@ const {mapStripeError, aggregate} = require('./errors');
 
 const EXIT = {OK: 0, ERROR: 1, USAGE: 2, CONFIRM: 10, BULK: 11, ARM: 12, FANOUT: 13, ARMED: 14, UNVETTED: 15};
 
+// The only flags the engine owns in a `cli` bridge call. Every other token goes
+// to the Stripe CLI as written: `--data amount=500` used to be taken here and
+// dropped, which turned a part refund into a full one.
+const BRIDGE_FLAGS = new Set(['--account', '--accounts-file', '--live', '--confirm', '--arm-live']);
+
 function parseArgs(argv) {
   const a = {data: {}, expand: [], _: []};
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
-    if (t === '--account') a.account = argv[++i];
-    else if (t === '--id') a.id = argv[++i];
-    else if (t === '--params') a.params = JSON.parse(argv[++i]);
-    else if (t === '--data') { const kv = argv[++i]; const ix = kv.indexOf('='); if (ix < 0) throw new Error('--data requires key=value form, got: ' + kv); a.data[kv.slice(0, ix)] = kv.slice(ix + 1); }
-    else if (t === '--expand') a.expand = argv[++i].split(',');
-    else if (t === '--limit') a.limit = parseInt(argv[++i], 10);
+    const value = () => {
+      if (i + 1 >= argv.length) throw new Error(t + ' needs a value.');
+      return argv[++i];
+    };
+    if (a._[0] === 'cli' && !BRIDGE_FLAGS.has(t)) a._.push(t);
+    else if (t === '--account') a.account = value();
+    else if (t === '--id') a.id = value();
+    else if (t === '--params') a.params = JSON.parse(value());
+    else if (t === '--data') addData(a.data, value());
+    else if (t === '--expand') a.expand = value().split(',');
+    else if (t === '--limit') { a.limit = Number(value()); if (!Number.isInteger(a.limit)) throw new Error('--limit needs a whole number.'); }
     else if (t === '--all') a.all = true;
-    else if (t === '--idempotency-key') a.idempotencyKey = argv[++i];
-    else if (t === '--api-version') a.apiVersion = argv[++i];
+    else if (t === '--idempotency-key') a.idempotencyKey = value();
+    else if (t === '--api-version') a.apiVersion = value();
     else if (t === '--live') a.live = true;
     else if (t === '--confirm') a.confirm = true;
     else if (t === '--confirm-bulk') a.confirmBulk = true;
     else if (t === '--arm-live') a.armLive = true;
-    else if (t === '--bulk-ids') a.bulkIds = argv[++i].split(',').map((x) => x.trim()).filter(Boolean);
-    else if (t === '--accounts-file') a.accountsFile = argv[++i];
+    else if (t === '--bulk-ids') a.bulkIds = value().split(',').map((x) => x.trim()).filter(Boolean);
+    else if (t === '--accounts-file') a.accountsFile = value();
     else if (t === '--table') a.table = true;
     else a._.push(t);
   }
+  // buildParams takes one or the other, so sending both would drop --data.
+  if (a.params && Object.keys(a.data).length) throw new Error('use --params or --data, not both.');
   a.resource = a._[0];
   a.action = a._[1];
   return a;
+}
+
+function addData(data, kv) {
+  const ix = kv.indexOf('=');
+  if (ix < 0) throw new Error('--data requires key=value form, got: ' + kv);
+  const k = kv.slice(0, ix);
+  const v = kv.slice(ix + 1);
+  const seen = Object.prototype.hasOwnProperty.call(data, k);
+  if (k.endsWith('[]')) data[k] = seen ? data[k].concat(v) : [v];
+  else if (seen) throw new Error('--data ' + k + ' is given twice.');
+  else data[k] = v;
+}
+
+// A token nobody recognised is a typo or an API field in the wrong form. Going
+// on without it runs a different operation: `--amount 500` left out of a refund
+// refunds everything, and `--acount x` runs on the default account.
+function unexpected(extra) {
+  return {exitCode: EXIT.USAGE, stdout: 'Usage error: not recognised: ' + extra.join(' ')
+    + '. Nothing was sent to Stripe. Pass API fields as --data key=value.'};
 }
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -45,6 +76,13 @@ function buildParams(a) {
   const out = {};
   for (const k of Object.keys(a.data)) {
     const v = a.data[k];
+    if (Array.isArray(v)) {
+      const base = k.slice(0, -2);
+      if (DANGEROUS_KEYS.has(base)) continue;
+      if (base.indexOf('[') < 0) out[base] = v;
+      else v.forEach((x, i) => { out[base + '[' + i + ']'] = x; });
+      continue;
+    }
     const m = k.match(/^([^\[]+)\[([^\]]+)\]$/);
     if (m) {
       if (DANGEROUS_KEYS.has(m[1]) || DANGEROUS_KEYS.has(m[2])) continue;
@@ -113,6 +151,7 @@ async function run(argv, ctx) {
     // Vetting names the one operation it authorises. A blanket session token
     // would defeat the point: it would prove only that a human vetted
     // something recently, which is the unbound behaviour this replaced.
+    if (a._.length > 3) return unexpected(a._.slice(3));
     const vetResource = a._[1];
     const vetAction = a._[2];
     if (!vetResource || !vetAction) {
@@ -138,6 +177,7 @@ async function run(argv, ctx) {
   if (!a.resource || !a.action) {
     return {exitCode: EXIT.USAGE, stdout: 'Usage: stripe-x <resource.path> <action> [flags]'};
   }
+  if (a._.length > 2) return unexpected(a._.slice(2));
   let reg;
   try {
     reg = loadRegistry(resolveRegistryPath({flag: a.accountsFile}, env));
@@ -252,7 +292,12 @@ async function run(argv, ctx) {
     }
     // Every refusal and the preview above return before this line, so the
     // secret is resolved only once execution is actually about to happen.
-    const d = resolveAccount(reg, accountName, {live: !!a.live, env: env, opRunner: opRunner});
+    let d;
+    try {
+      d = resolveAccount(reg, accountName, {live: !!a.live, env: env, opRunner: opRunner});
+    } catch (e) {
+      return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: mapStripeError(e)})};
+    }
     if (isBulk) {
       const client = stripeFactory({apiKey: d.apiKey, apiVersion: a.apiVersion});
       if (d.stripeAccount) req.options.stripeAccount = d.stripeAccount;
@@ -260,6 +305,9 @@ async function run(argv, ctx) {
       for (const bid of a.bulkIds) {
         try {
           const r2 = Object.assign({}, req, {id: bid, options: Object.assign({}, req.options)});
+          // Stripe refuses one key for two different requests, so a shared key
+          // would let only the first target through.
+          if (a.idempotencyKey) r2.options.idempotencyKey = a.idempotencyKey + '-' + bid;
           const data = await callStripe(client, a.resource, a.action, r2);
           results.push({account: bid, ok: true, data: data});
         } catch (e) {
@@ -404,13 +452,20 @@ async function runCliBridge(a, env, ctx) {
   try {
     d = resolveAccount(reg, accountName, {live: !!a.live, env: env, opRunner: ctx && ctx.opRunner});
   } catch (e) {
-    return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: e.message}})};
+    return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: mapStripeError(e)})};
   }
 
-  const args = buildCliArgs(cliArgs, {apiKey: d.apiKey, stripeAccount: d.stripeAccount});
+  const args = buildCliArgs(cliArgs, {stripeAccount: d.stripeAccount});
   const spawn = (ctx && ctx.cliSpawn) || require('node:child_process').spawnSync;
-  const r = spawn(bin, args, {stdio: 'inherit'});
-  return {exitCode: (r && typeof r.status === 'number') ? r.status : 1, stdout: ''};
+  // The key goes in the environment. The pinned CLI reads STRIPE_API_KEY before
+  // --api-key, so an exported key would otherwise replace this account's key,
+  // and an argument can be read by any user in the process list.
+  const r = spawn(bin, args, {stdio: 'inherit', env: Object.assign({}, env, {STRIPE_API_KEY: d.apiKey})});
+  if (!r || typeof r.status !== 'number') {
+    const why = (r && r.error && r.error.message) || ('stopped by signal ' + (r && r.signal));
+    return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: 'The Stripe CLI did not finish: ' + why}})};
+  }
+  return {exitCode: r.status, stdout: ''};
 }
 
 module.exports = {run, parseArgs, buildParams, EXIT};

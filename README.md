@@ -33,6 +33,10 @@ The token is bound to the call, not to the session. It is filed under a canonica
 
 Two limits worth stating plainly. The target is bound through `--id` and `--bulk-ids` but not through `--data`, so for an operation whose target lives in `--data` (`refunds create --data charge=ch_1`) a warm token still authorises the same operation against a different charge until it expires. The TTY requirement on `stripe-x vet` is a presence heuristic, not proof of a human, and tools such as `script` and `expect` defeat it.
 
+## Known fault
+
+Live writes are always refused (exit 15) inside Claude Code. The guard hook stores its vetting token in the plugin's data folder, and commands run through the Bash tool are not told where that folder is. The `accounts_file`, `default_account` and `bulk_threshold` settings do not reach the engine for the same reason, so pass `--accounts-file` and `--account`. Reads, and writes in test mode, are not affected.
+
 ## What you get
 
 Skills: stripe-setup (user-only), stripe-api, stripe-accounts, stripe-multi-account, stripe-webhooks, stripe-reports, stripe-money-ops (user-only). Agent: stripe-bulk-runner. Optional MCP shim (off by default; set enable_mcp_shim).

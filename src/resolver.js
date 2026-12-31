@@ -14,6 +14,14 @@ function pickKey(acct, live) {
   return k;
 }
 
+// The mode decides whether arming, vetting and the live refusals apply at all,
+// so a live key filed under test_secret_key would skip every one of them.
+function assertKeyMode(key, account, field, live) {
+  if (key.indexOf(live ? '_test_' : '_live_') < 0) return key;
+  throw new Error('account "' + account + '": ' + field + ' resolves to a ' + (live ? 'test' : 'live')
+    + '-mode key. Correct the reference in the registry.');
+}
+
 function resolveAccount(reg, name, opts) {
   const accountName = name || reg.default_account;
   if (!accountName) throw new Error('No account given and no default_account in registry.');
@@ -33,8 +41,8 @@ function resolveAccount(reg, name, opts) {
     assertRefAcceptable(key, {field, account: accountName, live: !!opts.live});
     return {
       name: accountName, mode,
-      apiKey: sourceSecret(key, opts.env,
-        {opAccount: acct.op_account, opRunner: opts.opRunner}),
+      apiKey: assertKeyMode(sourceSecret(key, opts.env,
+        {opAccount: acct.op_account, opRunner: opts.opRunner}), accountName, field, opts.live),
       stripeAccount: undefined
     };
   }
@@ -55,8 +63,8 @@ function resolveAccount(reg, name, opts) {
       name: accountName, mode,
       // The key belongs to the platform, so the 1Password account selector
       // must come from the platform record, not the connect record.
-      apiKey: sourceSecret(key, opts.env,
-        {opAccount: platform.op_account, opRunner: opts.opRunner}),
+      apiKey: assertKeyMode(sourceSecret(key, opts.env,
+        {opAccount: platform.op_account, opRunner: opts.opRunner}), acct.platform, field, opts.live),
       stripeAccount: acct.connected_account
     };
   }

@@ -68,11 +68,7 @@ test('listAccounts returns no secret values', () => {
   const rp = path.join(d, 'stripe-x', 'accounts.json');
   fs.writeFileSync(rp, JSON.stringify({default_account: 'x', accounts: {x: {type: 'standalone', label: 'X', test_secret_key: 'env:T', live_secret_key: 'op://V/I/live'}}}));
   const res = listAccounts({CLAUDE_PLUGIN_DATA: d});
-  const json = JSON.stringify(res);
-  // Anchored to the current fixture AND to the field names, so this stays a
-  // real guard if the fixture changes again.
-  assert.ok(!json.includes('env:T'), 'must not echo the test key reference');
-  assert.ok(!json.includes('op://V/I/live'), 'must not echo the live key reference');
-  assert.ok(!/_secret_key/.test(json), 'must not expose any *_secret_key field');
-  assert.equal(res.accounts.x.has_test_key, true);
+  // The whole result, so any new field, secret or not, has to be added here by hand.
+  assert.deepEqual(res, {default_account: 'x',
+    accounts: {x: {type: 'standalone', label: 'X', has_test_key: true, has_live_key: true}}});
 });

@@ -3,7 +3,6 @@ const path = require('node:path');
 
 function buildCliArgs(subcommand, resolved) {
   const args = subcommand.slice();
-  args.push('--api-key', resolved.apiKey);
   if (resolved.stripeAccount) args.push('--stripe-account', resolved.stripeAccount);
   return args;
 }
