@@ -74,6 +74,8 @@ async function handleCall(input, ctx) {
     }
   });
   if (wrong.length) return {exitCode: 2, stdout: 'Empty or of the wrong type: ' + wrong.join(', ') + '. Nothing was sent to Stripe. Leave out what you do not need.'};
+  // A name that starts with a dash would be read as a flag.
+  if ([input.resource, input.action].some((x) => String(x).startsWith('-'))) return {exitCode: 2, stdout: 'A resource or action never starts with a dash. Nothing was sent to Stripe.'};
   // The Stripe CLI writes straight to stdout, which here is the protocol stream.
   if (input.resource === 'cli') return {exitCode: 2, stdout: 'The cli bridge is not available through the shim. Run stripe-x cli in a shell.'};
   return run(toArgv(input), ctx || {});

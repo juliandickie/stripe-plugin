@@ -253,12 +253,25 @@ test('nothing given twice, or in two ways, is quietly dropped', async () => {
     ['--id', 'a', '--bulk-ids', 'b'],
     ['--expand', 'a', '--data', 'expand[]=b'],
     ['--data', 'x[0]=a', '--data', 'x[]=b'],
-    ['--data', 'x=a', '--data', 'x[]=b']
+    ['--data', 'x=a', '--data', 'x[]=b'],
+    ['--data', 'metadata[a]=1', '--data', 'metadata='],
+    ['--data', 'metadata=', '--data', 'metadata[a]=1'],
+    ['--data', 'a[b][]=x', '--data', 'a[b][0]=y'],
+    ['--limit', '5', '--data', 'limit=9'],
+    ['--expand', 'a', '--params', '{"expand":["b"]}'],
+    ['--params', 'null'], ['--params', '[]'], ['--params', '500'], ['--params', 'false']
   ]) {
     const r = await s.go(['customers', 'update', ...extra, '--confirm']);
     assert.equal(r.exitCode, EXIT.USAGE, extra.join(' '));
+    assert.match(r.stdout, /^Usage error/, extra.join(' '));
   }
-  assert.equal((await s.go(['customers', 'list', '--bulk-ids', 'a,b'])).exitCode, EXIT.USAGE);
+  for (const extra of [
+    ['--data', 'items[0][price]=p', '--data', 'items[0][quantity]=2'],
+    ['--data', 'metadata[a]=1', '--data', 'metadata[ab]=2'],
+    ['--data', 'name=a', '--data', 'names=b']
+  ]) assert.notEqual((await s.go(['customers', 'update', '--id', 'cus_1', ...extra])).exitCode, EXIT.USAGE, extra.join(' '));
+  const both = await s.go(['customers', 'list', '--bulk-ids', 'a,b']);
+  assert.equal(both.exitCode, EXIT.USAGE);
   assert.equal(s.calls.length, 0);
 });
 
@@ -269,6 +282,18 @@ test('a flag the bridge does not own is refused before cli, and a key is never p
   const r = await s.go(['balance', 'retrieve', '--api-key', 'sk_live_PRINTEDBACK1']);
   assert.equal(r.exitCode, EXIT.USAGE);
   assert.doesNotMatch(r.stdout, /PRINTEDBACK1/);
+  const named = await run(['--account', 'cli', '--data', 'amount=500', 'cli', 'post', '/v1/refunds', '--accounts-file', s.reg, '--confirm'], {env: s.env});
+  assert.match(named.stdout, /after cli/);
+  const broken = path.join(s.dir, 'broken.json');
+  fs.writeFileSync(broken, '{"accounts": sk_live_PRINTEDBACK1}'); // the reason that Node gives quotes the text
+  for (const wrong of [['--data', 'sk_live_PRINTEDBACK1'], ['--params', 'sk_live_PRINTEDBACK1'], ['--account', 'sk_live_PRINTEDBACK1']]) {
+    const said = await s.go(['balance', 'retrieve', ...wrong]);
+    assert.notEqual(said.exitCode, EXIT.OK, wrong.join(' '));
+    assert.doesNotMatch(said.stdout, /PRINTEDBACK1/, wrong.join(' '));
+  }
+  const file = await run(['balance', 'retrieve', '--accounts-file', broken], {env: s.env});
+  assert.match(file.stdout, /not valid JSON/);
+  assert.doesNotMatch(file.stdout, /PRINTEDBACK1/);
 });
 
 test('a key must say the mode it is filed under, for both slots and for Connect', () => {
@@ -294,7 +319,7 @@ test('the shim refuses arguments it does not know, and every live call', async (
     {env: s.env, stripeFactory: () => assert.fail('must not build a client')});
   for (const more of [{amount: 500}, {acount: 'other'}, {data: {amount: 500}}, {live: true}, {arm_live: true},
     {account: ''}, {account: null}, {account: ['x']}, {idempotency_key: ' '}, {bulk_ids: []}, {bulk_ids: 'a'}, {bulk_ids: ['re_1,re_2']},
-    {bulk_ids: [null]}, {params: 'charge=ch_1'}, {params: null}, {confirm: 'false'}, {limit: '5'}]) {
+    {bulk_ids: [null]}, {resource: '--confirm', action: 'cli'}, {action: '--live'}, {params: 'charge=ch_1'}, {params: null}, {confirm: 'false'}, {limit: '5'}]) {
     const r = await call(more);
     assert.equal(r.exitCode, EXIT.USAGE, JSON.stringify(more));
     assert.match(r.stdout, /Nothing was sent/);

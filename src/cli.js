@@ -19,6 +19,7 @@ const BRIDGE_FLAGS = new Set(['--account', '--accounts-file', '--live', '--confi
 function parseArgs(argv) {
   const a = {data: {}, expand: [], _: []};
   const seen = new Set();
+  let first = 0;
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
     const value = () => {
@@ -31,7 +32,10 @@ function parseArgs(argv) {
     if (a._[0] === 'cli' && !BRIDGE_FLAGS.has(t)) a._.push(t);
     else if (t === '--account') a.account = value();
     else if (t === '--id') a.id = value();
-    else if (t === '--params') a.params = JSON.parse(value());
+    else if (t === '--params') {
+      a.params = JSON.parse(value());
+      if (!a.params || typeof a.params !== 'object' || Array.isArray(a.params)) throw new Error('--params needs a JSON object.');
+    }
     else if (t === '--data') addData(a.data, value());
     else if (t === '--expand') a.expand = value().split(',');
     else if (t === '--limit') { a.limit = Number(value()); if (!Number.isInteger(a.limit)) throw new Error('--limit needs a whole number.'); }
@@ -45,7 +49,7 @@ function parseArgs(argv) {
     else if (t === '--bulk-ids') a.bulkIds = value().split(',').map((x) => x.trim()).filter(Boolean);
     else if (t === '--accounts-file') a.accountsFile = value();
     else if (t === '--table') a.table = true;
-    else a._.push(t);
+    else { if (!a._.length) first = i; a._.push(t); }
   }
   // buildParams takes one or the other, so sending both would drop --data.
   if (a.params && Object.keys(a.data).length) throw new Error('use --params or --data, not both.');
@@ -54,10 +58,13 @@ function parseArgs(argv) {
   const keys = Object.keys(a.data);
   const base = (k) => k.split('[')[0];
   if (a.expand.length && keys.some((k) => base(k) === 'expand')) throw new Error('use --expand or --data expand, not both.');
-  // x[] fills the whole field, so any other spelling of x would be overwritten.
-  const list = keys.find((k) => k === base(k) + '[]' && keys.some((other) => other !== k && base(other) === base(k)));
-  if (list) throw new Error('--data ' + base(list) + ' is given as a list and in another form.');
-  if (a._[0] === 'cli' && argv.slice(0, argv.indexOf('cli')).some((t) => t.startsWith('-') && !BRIDGE_FLAGS.has(t))) {
+  if (a.limit !== undefined && (keys.includes('limit') || (a.params && 'limit' in a.params))) throw new Error('limit is given twice.');
+  if (a.expand.length && a.params && 'expand' in a.params) throw new Error('expand is given twice.');
+  // x, x[] and x[a] all fill the same field, so one of them would overwrite the other.
+  const whole = (k) => k.replace(/\[\]$/, '');
+  const clash = keys.find((k) => keys.some((other) => other !== k && (whole(other) === whole(k) || whole(other).startsWith(whole(k) + '['))));
+  if (clash) throw new Error('--data ' + whole(clash) + ' is given in two forms.');
+  if (a._[0] === 'cli' && argv.slice(0, first).some((t) => t.startsWith('-') && !BRIDGE_FLAGS.has(t))) {
     throw new Error('put Stripe CLI flags after cli.');
   }
   a.resource = a._[0];
@@ -122,7 +129,7 @@ async function run(argv, ctx) {
   try {
     a = parseArgs(argv);
   } catch (e) {
-    return {exitCode: EXIT.USAGE, stdout: 'Usage error: ' + e.message};
+    return {exitCode: EXIT.USAGE, stdout: 'Usage error: ' + scrubSecrets(e.message)};
   }
   if (a.resource === 'help') {
     const fs = require('node:fs');
@@ -132,7 +139,7 @@ async function run(argv, ctx) {
     try {
       apiMap = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'assets', 'stripe-api-map.json'), 'utf8'));
     } catch (e) {
-      return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: 'api-map not found: ' + e.message}})};
+      return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: 'api-map not found: ' + scrubSecrets(e.message)}})};
     }
     const query = a.action;
     if (!query) {
@@ -197,7 +204,7 @@ async function run(argv, ctx) {
   try {
     reg = loadRegistry(resolveRegistryPath({flag: a.accountsFile}, env));
   } catch (e) {
-    return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: e.message}})};
+    return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: scrubSecrets(e.message)}})};
   }
 
   const segment = camelizePath(a.resource).split('.').pop();
@@ -206,7 +213,7 @@ async function run(argv, ctx) {
   try {
     names = expandAccounts(reg, a.account || reg.default_account);
   } catch (e) {
-    return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: e.message}})};
+    return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: scrubSecrets(e.message)}})};
   }
 
   // Arming is its own invocation. It never executes, even with --confirm,
@@ -389,7 +396,7 @@ async function runCliBridge(a, env, ctx) {
   try {
     reg = loadRegistry(resolveRegistryPath({flag: a.accountsFile}, env));
   } catch (e) {
-    return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: e.message}})};
+    return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: scrubSecrets(e.message)}})};
   }
 
   const cliArgs = a._.slice(1);
