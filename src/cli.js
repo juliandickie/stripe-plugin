@@ -49,6 +49,7 @@ function parseArgs(argv) {
   }
   // buildParams takes one or the other, so sending both would drop --data.
   if (a.params && Object.keys(a.data).length) throw new Error('use --params or --data, not both.');
+  if (a.bulkIds && !a.bulkIds.length) throw new Error('--bulk-ids holds no id.');
   if (a.id && a.bulkIds) throw new Error('use --id or --bulk-ids, not both.');
   const keys = Object.keys(a.data);
   const base = (k) => k.split('[')[0];

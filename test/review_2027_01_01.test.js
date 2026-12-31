@@ -249,6 +249,7 @@ test('nothing given twice, or in two ways, is quietly dropped', async () => {
   for (const extra of [
     ['--params', '{"charge":"ch_1","amount":500}', '--params', '{"charge":"ch_1"}'],
     ['--bulk-ids', 'a', '--bulk-ids', 'b'],
+    ['--bulk-ids', ' , '],
     ['--id', 'a', '--bulk-ids', 'b'],
     ['--expand', 'a', '--data', 'expand[]=b'],
     ['--data', 'x[0]=a', '--data', 'x[]=b'],
@@ -291,7 +292,8 @@ test('the shim refuses arguments it does not know, and every live call', async (
   const call = (more) => handleCall(Object.assign({resource: 'refunds', action: 'create', params: {charge: 'ch_1'}, confirm: true, accounts_file: s.reg}, more),
     {env: s.env, stripeFactory: () => assert.fail('must not build a client')});
   for (const more of [{amount: 500}, {acount: 'other'}, {data: {amount: 500}}, {live: true}, {arm_live: true},
-    {account: ''}, {idempotency_key: ' '}, {bulk_ids: []}]) {
+    {account: ''}, {account: null}, {account: ['x']}, {idempotency_key: ' '}, {bulk_ids: []}, {bulk_ids: 'a'}, {bulk_ids: ['re_1,re_2']},
+    {bulk_ids: [null]}, {params: 'charge=ch_1'}, {params: null}, {confirm: 'false'}, {limit: '5'}]) {
     const r = await call(more);
     assert.equal(r.exitCode, EXIT.USAGE, JSON.stringify(more));
     assert.match(r.stdout, /Nothing was sent/);

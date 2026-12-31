@@ -61,9 +61,19 @@ async function handleCall(input, ctx) {
   const known = listTools()[0].inputSchema.properties;
   const extra = Object.keys(input).filter((k) => !Object.prototype.hasOwnProperty.call(known, k));
   if (extra.length) return {exitCode: 2, stdout: 'Not recognised: ' + extra.join(', ') + '. Nothing was sent to Stripe. Put API fields in params.'};
-  // toArgv leaves an empty value out, and an empty account would then mean the default one.
-  const blank = Object.keys(input).filter((k) => (typeof input[k] === 'string' && !input[k].trim()) || (Array.isArray(input[k]) && !input[k].length));
-  if (blank.length) return {exitCode: 2, stdout: 'Empty: ' + blank.join(', ') + '. Nothing was sent to Stripe. Leave out what you do not need.'};
+  // toArgv leaves an empty value out, and an account left out means the default one. A comma
+  // inside a list item would make two items of it.
+  const isText = (v) => typeof v === 'string' && v.trim() !== '';
+  const wrong = Object.keys(input).filter((k) => {
+    const v = input[k];
+    switch (known[k].type) {
+      case 'string': return !isText(v);
+      case 'array': return !Array.isArray(v) || !v.length || !v.every((x) => isText(x) && !x.includes(','));
+      case 'object': return !v || typeof v !== 'object' || Array.isArray(v);
+      default: return typeof v !== known[k].type;
+    }
+  });
+  if (wrong.length) return {exitCode: 2, stdout: 'Empty or of the wrong type: ' + wrong.join(', ') + '. Nothing was sent to Stripe. Leave out what you do not need.'};
   // The Stripe CLI writes straight to stdout, which here is the protocol stream.
   if (input.resource === 'cli') return {exitCode: 2, stdout: 'The cli bridge is not available through the shim. Run stripe-x cli in a shell.'};
   return run(toArgv(input), ctx || {});
