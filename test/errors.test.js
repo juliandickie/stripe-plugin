@@ -60,6 +60,9 @@ test('mapStripeError scrubs secret keys from message', () => {
   const m = mapStripeError(e);
   assert.ok(!/sk_live_ABCDEF1234567890zzz/.test(m.message));
   assert.match(m.message, /sk_live_\*\*\*/);
+  for (const prefix of ['rk_live_', 'sk_test_', 'sk_org_live_', 'rk_org_test_']) {
+    assert.equal(mapStripeError(new Error(prefix + 'ABCDEF1234567890zzz')).message, prefix + '***');
+  }
 });
 
 test('aggregate is robust to a result missing account/error', () => {

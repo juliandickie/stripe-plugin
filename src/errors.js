@@ -2,8 +2,8 @@
 
 function scrubSecrets(s) {
   if (typeof s !== 'string') return s;
-  return s.replace(/\bsk_(live|test)_[A-Za-z0-9]{6,}/g, 'sk_$1_***')
-          .replace(/\brk_(live|test)_[A-Za-z0-9]{6,}/g, 'rk_$1_***');
+  // The same key shapes that the resolver accepts.
+  return s.replace(/\b([sr]k_(?:org_)?(?:live|test)_)[A-Za-z0-9]{6,}/g, '$1***');
 }
 
 function mapStripeError(err) {
