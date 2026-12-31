@@ -7,12 +7,12 @@ function shouldRun(env) {
 
 function listTools() {
   return [
-    {name: 'stripe_call', description: 'Call any Stripe endpoint via the engine. Args mirror the stripe-x CLI grammar; the binary still enforces confirmation, arming, and fan-out rules.',
-      inputSchema: {type: 'object', required: ['resource', 'action'], properties: {
+    {name: 'stripe_call', description: 'Call any Stripe endpoint via the engine. Test mode only. Args mirror the stripe-x CLI grammar; the binary still enforces confirmation and fan-out rules.',
+      inputSchema: {type: 'object', required: ['resource', 'action'], additionalProperties: false, properties: {
         resource: {type: 'string'}, action: {type: 'string'}, account: {type: 'string'},
-        live: {type: 'boolean'}, id: {type: 'string'}, params: {type: 'object'},
+        id: {type: 'string'}, params: {type: 'object'},
         expand: {type: 'array', items: {type: 'string'}}, all: {type: 'boolean'},
-        confirm: {type: 'boolean'}, confirm_bulk: {type: 'boolean'}, arm_live: {type: 'boolean'},
+        confirm: {type: 'boolean'}, confirm_bulk: {type: 'boolean'},
         limit: {type: 'number'}, api_version: {type: 'string'}, idempotency_key: {type: 'string'},
         bulk_ids: {type: 'array', items: {type: 'string'}}, table: {type: 'boolean'},
         accounts_file: {type: 'string'}}}},
@@ -56,6 +56,11 @@ function listAccounts(env) {
 }
 
 async function handleCall(input, ctx) {
+  // The permission guard sees Bash only, so a live call through here would skip it.
+  if (input.live || input.arm_live) return {exitCode: 2, stdout: 'Live calls are not available through the shim. Nothing was sent to Stripe. Run stripe-x in a shell.'};
+  const known = listTools()[0].inputSchema.properties;
+  const extra = Object.keys(input).filter((k) => !Object.prototype.hasOwnProperty.call(known, k));
+  if (extra.length) return {exitCode: 2, stdout: 'Not recognised: ' + extra.join(', ') + '. Nothing was sent to Stripe. Put API fields in params.'};
   // The Stripe CLI writes straight to stdout, which here is the protocol stream.
   if (input.resource === 'cli') return {exitCode: 2, stdout: 'The cli bridge is not available through the shim. Run stripe-x cli in a shell.'};
   return run(toArgv(input), ctx || {});

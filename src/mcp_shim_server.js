@@ -37,7 +37,7 @@ process.stdin.on('data', (d) => {
 
 async function handle(msg) {
   // A notification has no id and gets no reply.
-  if (msg.id === undefined) return;
+  if (!msg || msg.id === undefined) return;
   function reply(result) {
     process.stdout.write(JSON.stringify({jsonrpc: '2.0', id: msg.id, result: result}) + '\n');
   }

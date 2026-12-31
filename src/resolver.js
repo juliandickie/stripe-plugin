@@ -17,9 +17,10 @@ function pickKey(acct, live) {
 // The mode decides whether arming, vetting and the live refusals apply at all,
 // so a live key filed under test_secret_key would skip every one of them.
 function assertKeyMode(key, account, field, live) {
-  if (key.indexOf(live ? '_test_' : '_live_') < 0) return key;
-  throw new Error('account "' + account + '": ' + field + ' resolves to a ' + (live ? 'test' : 'live')
-    + '-mode key. Correct the reference in the registry.');
+  const mode = live ? 'live' : 'test';
+  if (key.indexOf('_' + mode + '_') >= 0) return key;
+  throw new Error('account "' + account + '": ' + field + ' does not resolve to a ' + mode
+    + '-mode key (sk_' + mode + '_ or rk_' + mode + '_). Correct the reference in the registry.');
 }
 
 function resolveAccount(reg, name, opts) {

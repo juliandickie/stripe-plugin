@@ -31,15 +31,24 @@ Live mutating and destructive operations, live arming, and live calls through th
 
 The token is bound to the call, not to the session. It is filed under a canonical key covering the account, resource, action, live flag, arm flag, target id and registry path, which the guard and the engine compute independently, so a token for `customers list` cannot authorise `refunds create --live`, an arming token cannot authorise the execution it armed for, and a token approved for one customer id cannot delete another. An invocation assembled at runtime that no text classifier can recognise produces no token at all, and is therefore refused rather than allowed.
 
-Two limits worth stating plainly. The target is bound through `--id` and `--bulk-ids` but not through `--data`, so for an operation whose target lives in `--data` (`refunds create --data charge=ch_1`) a warm token still authorises the same operation against a different charge until it expires. The TTY requirement on `stripe-x vet` is a presence heuristic, not proof of a human, and tools such as `script` and `expect` defeat it.
+Three limits worth stating plainly. In a `stripe-x cli` call the token covers the subcommand only, so a token for `cli delete /v1/customers/cus_1` also covers `cli delete /v1/customers/cus_2`, and a live `cli` call with a flag the guard does not know, such as `-d`, never gets one. The target is bound through `--id` and `--bulk-ids` but not through `--data`, so for an operation whose target lives in `--data` (`refunds create --data charge=ch_1`) a warm token still authorises the same operation against a different charge until it expires. The TTY requirement on `stripe-x vet` is a presence heuristic, not proof of a human, and tools such as `script` and `expect` defeat it.
 
 ## Known fault
 
-Live writes are always refused (exit 15) inside Claude Code. The guard hook stores its vetting token in the plugin's data folder, and commands run through the Bash tool are not told where that folder is. The `accounts_file`, `default_account` and `bulk_threshold` settings do not reach the engine for the same reason, so pass `--accounts-file` and `--account`. Reads, and writes in test mode, are not affected.
+Live writes are always refused, inside Claude Code (exit 12 or 15) and in a plain terminal. Two causes add up:
+
+- The guard hook stores its vetting token in the plugin's data folder, and commands run through the Bash tool are not told where that folder is.
+- The hook and the engine share a token only when `CLAUDE_SESSION_ID` is set. Claude Code sets `CLAUDE_CODE_SESSION_ID` instead, and a plain terminal sets neither, so a token never outlives the command that made it. That includes `stripe-x vet`.
+
+Reads, and writes in test mode, work when you name the registry and the account:
+
+- The `accounts_file` and `bulk_threshold` settings do not reach the engine, so pass `--accounts-file`. Without it the engine looks in `~/.claude/stripe-x/accounts.json`.
+- Nothing reads the `default_account` setting. Pass `--account`, or set `default_account` in the registry.
+- `stripe-x cli` looks for the Stripe CLI in `~/.claude/plugins/data/stripe`, and the SessionStart hook installs it in the plugin's own data folder. Run `scripts/install-stripe-cli.sh` through the Bash tool to put it where the engine looks.
 
 ## What you get
 
-Skills: stripe-setup (user-only), stripe-api, stripe-accounts, stripe-multi-account, stripe-webhooks, stripe-reports, stripe-money-ops (user-only). Agent: stripe-bulk-runner. Optional MCP shim (off by default; set enable_mcp_shim).
+Skills: stripe-setup (user-only), stripe-api, stripe-accounts, stripe-multi-account, stripe-webhooks, stripe-reports, stripe-money-ops (user-only). Agent: stripe-bulk-runner. Optional MCP shim (off by default; set enable_mcp_shim), for test mode only, because the permission guard covers Bash and not MCP tools.
 
 ## Pinned versions
 

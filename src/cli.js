@@ -7,7 +7,7 @@ const {isArmed, arm} = require('./arming');
 const {issue: issueVet, isVetted, canonicalKey, ttlSeconds} = require('./vetting');
 const {needsScopeReview, scopeReview} = require('./bulk');
 const {camelizePath, resolveMethod, callStripe} = require('./dispatch');
-const {mapStripeError, aggregate} = require('./errors');
+const {mapStripeError, aggregate, scrubSecrets} = require('./errors');
 
 const EXIT = {OK: 0, ERROR: 1, USAGE: 2, CONFIRM: 10, BULK: 11, ARM: 12, FANOUT: 13, ARMED: 14, UNVETTED: 15};
 
@@ -18,10 +18,14 @@ const BRIDGE_FLAGS = new Set(['--account', '--accounts-file', '--live', '--confi
 
 function parseArgs(argv) {
   const a = {data: {}, expand: [], _: []};
+  const seen = new Set();
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
     const value = () => {
-      if (i + 1 >= argv.length) throw new Error(t + ' needs a value.');
+      // An unset shell variable gives '', which would read as "not given".
+      if (!argv[i + 1]) throw new Error(t + ' needs a value.');
+      if (t !== '--data' && seen.has(t)) throw new Error(t + ' is given twice.');
+      seen.add(t);
       return argv[++i];
     };
     if (a._[0] === 'cli' && !BRIDGE_FLAGS.has(t)) a._.push(t);
@@ -45,6 +49,16 @@ function parseArgs(argv) {
   }
   // buildParams takes one or the other, so sending both would drop --data.
   if (a.params && Object.keys(a.data).length) throw new Error('use --params or --data, not both.');
+  if (a.id && a.bulkIds) throw new Error('use --id or --bulk-ids, not both.');
+  const keys = Object.keys(a.data);
+  const base = (k) => k.split('[')[0];
+  if (a.expand.length && keys.some((k) => base(k) === 'expand')) throw new Error('use --expand or --data expand, not both.');
+  // x[] fills the whole field, so any other spelling of x would be overwritten.
+  const list = keys.find((k) => k === base(k) + '[]' && keys.some((other) => other !== k && base(other) === base(k)));
+  if (list) throw new Error('--data ' + base(list) + ' is given as a list and in another form.');
+  if (a._[0] === 'cli' && argv.slice(0, argv.indexOf('cli')).some((t) => t.startsWith('-') && !BRIDGE_FLAGS.has(t))) {
+    throw new Error('put Stripe CLI flags after cli.');
+  }
   a.resource = a._[0];
   a.action = a._[1];
   return a;
@@ -65,7 +79,7 @@ function addData(data, kv) {
 // on without it runs a different operation: `--amount 500` left out of a refund
 // refunds everything, and `--acount x` runs on the default account.
 function unexpected(extra) {
-  return {exitCode: EXIT.USAGE, stdout: 'Usage error: not recognised: ' + extra.join(' ')
+  return {exitCode: EXIT.USAGE, stdout: 'Usage error: not recognised: ' + scrubSecrets(extra.join(' '))
     + '. Nothing was sent to Stripe. Pass API fields as --data key=value.'};
 }
 
@@ -234,6 +248,10 @@ async function run(argv, ctx) {
 
   if (isFanOut(names) && cls !== 'read') {
     return {exitCode: EXIT.FANOUT, stdout: 'REFUSED: multi-account fan-out refuses ' + cls + ' actions. Use a single --account for writes.'};
+  }
+
+  if (cls === 'read' && a.bulkIds) {
+    return {exitCode: EXIT.USAGE, stdout: 'Usage error: --bulk-ids is for writes, and a read would ignore it. Nothing was sent to Stripe.'};
   }
 
   const params = buildParams(a);

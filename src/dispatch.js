@@ -56,6 +56,11 @@ async function callStripe(client, resourcePath, action, req) {
   if (hasId && fn.length >= 4 && (ids.length !== fn.length - 2 || ids.some((x) => !x))) {
     throw new Error('Operation "' + resourcePath + '.' + action + '" acts on a child object. Pass --id parent,child.');
   }
+  // An instance operation is (id, params, options), so fn.length >= 3 on the pinned
+  // SDK. Without an id the params object would go into the URL.
+  if (!hasId && fn.length >= 3) {
+    throw new Error('Operation "' + resourcePath + '.' + action + '" requires --id (instance operation); none was supplied.');
+  }
   let result;
   if (action.startsWith('list') || action === 'search') {
     // With --all the limit is a total, and Stripe takes at most 100 a page.
@@ -70,16 +75,6 @@ async function callStripe(client, resourcePath, action, req) {
   } else if (hasId) {
     result = await fn(...ids, params, options);
   } else {
-    // Instance operations (retrieve/update/del/cancel/capture/...) have a
-    // fixed (id, params, options) signature on the pinned stripe-node build,
-    // so fn.length >= 3. Collection/factory ops (create) and singletons
-    // (balance.retrieve) take (params, options) with fn.length <= 2. Reaching
-    // this branch with fn.length >= 3 and no id means an instance op was
-    // invoked without --id; a malformed call would otherwise be sent. Fail
-    // loud with a clean error instead.
-    if (action !== 'create' && fn.length >= 3) {
-      throw new Error('Operation "' + resourcePath + '.' + action + '" requires --id (instance operation); none was supplied.');
-    }
     result = await fn(params, options);
   }
   return result;

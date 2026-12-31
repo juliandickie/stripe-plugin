@@ -40,7 +40,7 @@ test('a live key in the test slot is refused before any call, and is not echoed'
   s.env.IDD_TEST = 'sk_live_WRONGSLOT99';
   const r = await s.go(['refunds', 'create', '--data', 'charge=ch_1', '--confirm']);
   assert.equal(r.exitCode, EXIT.ERROR);
-  assert.match(r.stdout, /test_secret_key.*live/);
+  assert.match(r.stdout, /test_secret_key does not resolve to a test-mode key/);
   assert.doesNotMatch(r.stdout, /WRONGSLOT99/);
   assert.equal(s.calls.length, 0);
 });
@@ -200,7 +200,7 @@ test('.mcp.json hands the shim its on switch, which Claude Code does not export 
   assert.equal(env.CLAUDE_PLUGIN_OPTION_ENABLE_MCP_SHIM, '${user_config.enable_mcp_shim}');
 });
 
-test('the shim stays silent on notifications, names unknown methods, and refuses the cli bridge', async () => {
+test('the shim stays silent on notifications, names unknown methods, and refuses the cli bridge', {timeout: 5000}, async () => {
   const child = spawn(process.execPath, [path.join(ROOT, 'src', 'mcp_shim_server.js')],
     {env: Object.assign({}, process.env, {CLAUDE_PLUGIN_OPTION_ENABLE_MCP_SHIM: 'true'})});
   let out = '';
@@ -223,4 +223,116 @@ test('a whitespace-only 1Password value is refused, and op stderr is scrubbed', 
   assert.throws(() => resolveSecretRef('op://v/i/blank', {opRunner: () => ({status: 0, stdout: '   \n'})}), /empty value/);
   assert.throws(() => resolveSecretRef('op://v/i/bad', {opRunner: () => ({status: 1, stderr: 'bad sk_live_LEAK123456'})}),
     (e) => /could not read/.test(e.message) && !/LEAK123456/.test(e.message));
+});
+
+// --- From the fresh review of the first round of fixes ---
+
+const {handleCall} = require('../src/mcp_shim');
+const {resolveAccount} = require('../src/resolver');
+
+test('a list on a parent object, and a create under a parent, still need --id', async () => {
+  const never = (id, p, o) => assert.fail('must not be called');
+  const client = {invoices: {listLineItems: never}, persons: {create: never}};
+  await assert.rejects(callStripe(client, 'invoices', 'listLineItems', {params: {}, options: {}, all: true}), /requires --id/);
+  await assert.rejects(callStripe(client, 'persons', 'create', {params: {a: 1}, options: {}}), /requires --id/);
+});
+
+test('an empty flag value is refused, because an unset variable would pick the default account', async () => {
+  const s = setup();
+  const r = await s.go(['refunds', 'create', '--account', '', '--data', 'charge=ch_1', '--confirm']);
+  assert.equal(r.exitCode, EXIT.USAGE);
+  assert.equal(s.calls.length, 0);
+});
+
+test('nothing given twice, or in two ways, is quietly dropped', async () => {
+  const s = setup();
+  for (const extra of [
+    ['--params', '{"charge":"ch_1","amount":500}', '--params', '{"charge":"ch_1"}'],
+    ['--bulk-ids', 'a', '--bulk-ids', 'b'],
+    ['--id', 'a', '--bulk-ids', 'b'],
+    ['--expand', 'a', '--data', 'expand[]=b'],
+    ['--data', 'x[0]=a', '--data', 'x[]=b'],
+    ['--data', 'x=a', '--data', 'x[]=b']
+  ]) {
+    const r = await s.go(['customers', 'update', ...extra, '--confirm']);
+    assert.equal(r.exitCode, EXIT.USAGE, extra.join(' '));
+  }
+  assert.equal((await s.go(['customers', 'list', '--bulk-ids', 'a,b'])).exitCode, EXIT.USAGE);
+  assert.equal(s.calls.length, 0);
+});
+
+test('a flag the bridge does not own is refused before cli, and a key is never printed back', async () => {
+  const s = setup();
+  const before = await run(['--data', 'amount=500', 'cli', 'post', '/v1/refunds', '--accounts-file', s.reg, '--confirm'], {env: s.env});
+  assert.equal(before.exitCode, EXIT.USAGE);
+  const r = await s.go(['balance', 'retrieve', '--api-key', 'sk_live_PRINTEDBACK1']);
+  assert.equal(r.exitCode, EXIT.USAGE);
+  assert.doesNotMatch(r.stdout, /PRINTEDBACK1/);
+});
+
+test('a key must say the mode it is filed under, for both slots and for Connect', () => {
+  const reg = {accounts: {
+    a: {type: 'standalone', test_secret_key: 'env:K', live_secret_key: 'op://v/i/live'},
+    c: {type: 'connect', platform: 'a', connected_account: 'acct_1'}
+  }};
+  for (const name of ['a', 'c']) {
+    for (const K of ['sk_live_x', 'rk_live_x', 'sk_org_x']) {
+      assert.throws(() => resolveAccount(reg, name, {live: false, env: {K}}), /"a": test_secret_key/);
+    }
+    _resetCache();
+    assert.throws(() => resolveAccount(reg, name, {live: true, env: {}, opRunner: () => ({status: 0, stdout: 'sk_test_x'})}), /"a": live_secret_key/);
+    assert.equal(resolveAccount(reg, name, {live: false, env: {K: 'rk_test_x'}}).apiKey, 'rk_test_x');
+  }
+  _resetCache();
+});
+
+test('the shim refuses arguments it does not know, and every live call', async () => {
+  const s = setup();
+  const call = (more) => handleCall(Object.assign({resource: 'refunds', action: 'create', params: {charge: 'ch_1'}, confirm: true, accounts_file: s.reg}, more),
+    {env: s.env, stripeFactory: () => assert.fail('must not build a client')});
+  for (const more of [{amount: 500}, {acount: 'other'}, {data: {amount: 500}}, {live: true}, {arm_live: true}]) {
+    const r = await call(more);
+    assert.equal(r.exitCode, EXIT.USAGE, JSON.stringify(more));
+    assert.match(r.stdout, /Nothing was sent/);
+  }
+});
+
+test('the shim answers a ping, and lives on after a null line and a call that throws', {timeout: 5000}, async () => {
+  const s = setup();
+  const child = spawn(process.execPath, [path.join(ROOT, 'src', 'mcp_shim_server.js')],
+    {env: Object.assign({}, process.env, {CLAUDE_PLUGIN_OPTION_ENABLE_MCP_SHIM: 'true'})});
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  const send = (m) => child.stdin.write((m && JSON.stringify(Object.assign({jsonrpc: '2.0'}, m))) + '\n');
+  send(null);
+  await new Promise((r) => setTimeout(r, 200)); // time enough to crash
+  send({id: 1, method: 'tools/call', params: {name: 'stripe_call', arguments: {resource: {}, action: 'list', accounts_file: s.reg}}});
+  send({id: 2, method: 'ping'});
+  while (out.split('\n').length < 3) await new Promise((r) => child.stdout.once('data', r));
+  child.kill();
+  const msgs = out.trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(msgs.find((m) => m.id === 1).result.isError, true);
+  assert.deepEqual(msgs.find((m) => m.id === 2).result, {});
+});
+
+test('the bridge scrubs a failed key read and keeps the rest of the environment', async () => {
+  const s = setup();
+  provision(s.dir);
+  s.env.PATH = '/bin';
+  let got;
+  await s.go(['cli', 'get', '/v1/x'], {cliSpawn: (bin, args, o) => { got = o.env; return {status: 0}; }});
+  assert.equal(got.PATH, '/bin');
+  const r = await s.go(['cli', 'get', '/v1/x', '--live'], {opRunner: () => ({error: new Error('sk_live_FROMTHEREADER')})});
+  assert.equal(r.exitCode, EXIT.ERROR);
+  assert.doesNotMatch(r.stdout, /FROMTHEREADER/);
+});
+
+test('vet refuses extra words, and a child id needs both halves', async () => {
+  const s = setup();
+  const r = await run(['vet', 'refunds', 'create', '--live', '--acount', 'other'], {env: s.env, isTTY: true});
+  assert.equal(r.exitCode, EXIT.USAGE);
+  const client = {customers: {deleteSource: async (a, b, p, o) => assert.fail('must not be called')}};
+  for (const id of ['cus_1,', ',card_1', 'a,b,c']) {
+    await assert.rejects(callStripe(client, 'customers', 'deleteSource', {id, params: {}, options: {}}), /parent,child/);
+  }
 });
