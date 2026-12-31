@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 const {run} = require('../src/cli');
-run(process.argv.slice(2), {}).then((r) => {
+// The plugin's folder and settings, from hooks/session-env.js.
+const env = Object.assign({}, process.env, JSON.parse(process.env.STRIPE_X_ENV || '{}'));
+run(process.argv.slice(2), {env: env}).then((r) => {
   // Exit from the callback: a bare process.exit() cuts piped output at 64 KB.
   process.stdout.write(r.stdout + '\n', () => process.exit(r.exitCode));
 }).catch((e) => {

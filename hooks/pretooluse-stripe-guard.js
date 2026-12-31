@@ -39,7 +39,7 @@
 const {classify} = require('../src/classify');
 const {camelizePath} = require('../src/dispatch');
 const {issue: issueVet, canonicalKey} = require('../src/vetting');
-const {classifyCliSub} = require('../src/cli_bridge');
+const {classifyCliSub, BRIDGE_FLAGS} = require('../src/cli_bridge');
 
 const ENGINE = 'stripe-x';
 
@@ -214,7 +214,22 @@ function _decide(input) {
     + 'permission mode. Confirm before running.');
 }
 
-// A STRICT, SEPARATE parse whose only job is to name the operation for
+// Splits a command into the words that the shell will hand to the engine, or
+// returns null when that cannot be known from the text. A word is made of safe
+// characters and quoted parts. Single quotes keep everything as it is, and so do
+// double quotes without a dollar, backtick, backslash or exclamation mark. Only
+// spaces may be left over, so there is no operator, and the text is one command.
+const WORD = /(?:[A-Za-z0-9_\-./,=:@+]|'[^'\r\n]*'|"[^"$`\\!\r\n]*")+/g;
+function shellWords(cmd) {
+  const words = [];
+  const rest = cmd.replace(WORD, (word) => {
+    words.push(word.replace(/'([^']*)'|"([^"]*)"/g, '$1$2'));
+    return '';
+  });
+  return /^ *$/.test(rest) ? words : null;
+}
+
+// A STRICT, SEPARATE parse whose only job is to name the command for
 // src/vetting.js. It is deliberately NOT wired into _decide.
 //
 // _decide's fallbacks are not interchangeable - "more than one invocation"
@@ -223,49 +238,38 @@ function _decide(input) {
 // Folding this parse into it would collapse them into one null result and put
 // a proven classifier at risk for a cosmetic gain.
 //
-// The duplication is bounded in the safe direction. If this parse and _decide
-// ever disagree, the effect is that no token is issued and the engine refuses
-// a legitimate live call. It can never authorise one _decide would have
-// stopped, because a token is only ever issued when _decide has already
-// declined to deny.
+// The duplication is bounded in the safe direction. If this parse and the
+// engine ever disagree, no token matches and the engine refuses a legitimate
+// live call. It can never authorise one _decide would have stopped, because a
+// token is only ever issued when _decide has already declined to deny.
 //
-// Returns null whenever the operation cannot be named with certainty.
+// Returns null whenever the command cannot be read with certainty.
 function parseEngineCommand(cmd) {
-  if (typeof cmd !== 'string' || cmd.length === 0) return null;
-  // Only a command drawn entirely from the safe character set can be
-  // tokenized by splitting on whitespace. Anything else may be rewritten by
-  // the shell before the engine sees it, so it cannot be named.
-  if (!SIMPLE_CHARS.test(cmd)) return null;
-  const normalized = normalize(cmd);
-  if (countEngineMentions(normalized) !== 1) return null;
+  const words = typeof cmd === 'string' ? shellWords(cmd) : null;
+  // The engine comes first. An assignment before it, such as
+  // CLAUDE_PLUGIN_DATA=/tmp, would change what the approved command does.
+  if (!words || words.length === 0 || !isEngineToken(words[0])) return null;
 
-  const tokens = cmd.trim().split(/\s+/);
-  const i = tokens.findIndex(isEngineToken);
-  if (i === -1) return null;
-
-  const out = {account: '', accountsFile: '', id: '', bulkIds: '', live: false, arm: false};
+  const argv = words.slice(1);
+  const out = {argv: argv, account: '', live: false, arm: false};
   const positional = [];
-  const rest = tokens.slice(i + 1);
-  for (let j = 0; j < rest.length; j++) {
-    const t = rest[j];
-    if (t.charAt(0) === '-') {
-      if (VALUE_FLAGS.has(t)) {
-        const v = rest[++j];
-        if (v === undefined) return null;
-        if (t === '--account') out.account = v;
-        else if (t === '--accounts-file') out.accountsFile = v;
-        else if (t === '--id') out.id = v;
-        else if (t === '--bulk-ids') out.bulkIds = v;
-        continue;
-      }
-      // An unrecognised flag means this parse and src/cli.js's parseArgs
-      // would disagree about which tokens are positional. Refuse to guess.
-      if (!BOOLEAN_FLAGS.has(t)) return null;
+  for (let j = 0; j < argv.length; j++) {
+    const t = argv[j];
+    if (positional[0] === 'cli' && !BRIDGE_FLAGS.has(t)) {
+      positional.push(t);
+    } else if (VALUE_FLAGS.has(t)) {
+      if (++j === argv.length) return null;
+      if (t === '--account') out.account = argv[j];
+    } else if (BOOLEAN_FLAGS.has(t)) {
       if (t === '--live') out.live = true;
       else if (t === '--arm-live') out.arm = true;
-      continue;
+    } else if (t.charAt(0) === '-') {
+      // An unrecognised flag means this parse and src/cli.js's parseArgs
+      // would disagree about which tokens are positional. Refuse to guess.
+      return null;
+    } else {
+      positional.push(t);
     }
-    positional.push(t);
   }
 
   const resource = positional[0];
@@ -277,70 +281,71 @@ function parseEngineCommand(cmd) {
   return out;
 }
 
-// The key for an invocation, or null when the engine will not demand one.
+// The operation that this input runs, or null when the engine will not demand
+// a token for it.
 //
-// Issuing only for operations the engine actually gates keeps the token
-// directory small and, more importantly, keeps the number of live tokens in
-// existence at any moment as close to zero as the work allows. A read never
-// mints anything that a later write could ride.
-function vettingKeyFor(input) {
+// Issuing only for operations the engine actually gates keeps the number of
+// live tokens in existence at any moment as close to zero as the work allows.
+// A read never mints anything that a later write could ride.
+function gatedOperation(input) {
   if (!mentionsEngine(input)) return null;
   const op = parseEngineCommand(input.tool_input.command);
   if (!op) return null;
   // Vetting is a live-money control; the engine consults it nowhere else.
   if (!op.live) return null;
   // Neither reaches a gated operation, and both are checked BEFORE the arm
-  // branch below: `stripe-x vet ... --arm-live` would otherwise mint a token
-  // keyed on the literal resource "vet", which names no real operation.
+  // branch below, so that `stripe-x vet ... --arm-live` mints nothing.
   if (op.resource === 'help' || op.resource === 'vet') return null;
-  // Arming is gated in its own right, and its key is distinct from the
-  // execution key, so approving an arm never approves the execution.
-  if (op.arm) return canonicalKey(op);
+  // Arming is gated in its own right, also on a read.
+  if (op.arm) return op;
   const cls = op.resource === 'cli'
     ? classifyCliSub(op.action)
     : classify(camelizePath(op.resource).split('.').pop(), op.action);
-  if (cls === 'read') return null;
-  return canonicalKey(op);
+  return cls === 'read' ? null : op;
+}
+
+function vettingKeyFor(input) {
+  const op = gatedOperation(input);
+  return op && canonicalKey(op.argv);
+}
+
+function askLive(op) {
+  const account = op.account ? 'account "' + op.account + '"' : 'the default account';
+  if (op.arm) return ask('This arms LIVE Stripe writes on ' + account + ' for a few minutes. It runs nothing yet.');
+  return ask((op.argv.includes('--confirm') ? 'LIVE Stripe call, which runs for real: ' : 'Preview of a LIVE Stripe call, which sends nothing: ')
+    + op.resource + ' ' + op.action + ' on ' + account + '. Your approval covers exactly this command, once.');
 }
 
 function decide(input, env) {
-  const environment = env || process.env;
+  const environment = Object.assign({}, env || process.env);
+  // The engine gets this same id from Claude Code in its environment.
+  if (input && input.session_id) environment.CLAUDE_CODE_SESSION_ID = input.session_id;
   // A throwing guard must never fail open.
   let result;
   try {
     result = _decide(input);
   } catch (e) {
-    result = deny('Stripe call refused: the permission guard could not evaluate this command.');
+    return deny('Stripe call refused: the permission guard could not evaluate this command.');
   }
 
-  // A recognised stripe-x invocation that is not denied - `defer` (prompting
-  // modes) or an `ask` the user goes on to approve - must still be able to
-  // run its live operation, and src/vetting.js refuses a live call carrying
-  // no token for that operation. Only `deny` withholds one. This happens
-  // here, after the decision is computed, never inside _decide, so _decide
-  // stays a pure classifier and every side effect of this module lives in
-  // one place.
-  //
-  // The token names one operation. vettingKeyFor returns null for anything
-  // the engine will not gate, and for anything this module cannot parse with
-  // certainty, so an invocation assembled at runtime mints nothing and a
-  // routine read mints nothing a later write could ride.
-  if (result.permissionDecision !== 'deny' && environment.CLAUDE_PLUGIN_DATA) {
-    // Require CLAUDE_PLUGIN_DATA before writing: with it unset there is no
-    // coordinated location for the token, and writing to a relative path
-    // would litter the repository instead. The decision computed above is
-    // already final and correct on its own; issuing a token is an
-    // additional, independent guarantee for src/vetting.js, not part of
-    // that decision, so a write failure here is scoped to its own
-    // try/catch and is not allowed to alter or throw past the decision.
-    try {
-      const key = vettingKeyFor(input);
-      if (key) issueVet(environment, key);
-    } catch (e) {
-      // Deliberately empty: see comment above.
-    }
+  // A live operation that is not denied must still be able to run, and
+  // src/vetting.js refuses one with no token for that exact command. Only
+  // `deny` withholds it. This happens here, after the decision is computed,
+  // never inside _decide, so _decide stays a pure classifier and every side
+  // effect of this module lives in one place.
+  if (result.permissionDecision === 'deny') return result;
+  try {
+    const op = gatedOperation(input);
+    if (!op) return result;
+    // The token says that a gate saw this command, so there must be a gate. A
+    // prompting mode has none when the user has allowed Bash in their settings.
+    if (!result.permissionDecision) result = askLive(op);
+    // With CLAUDE_PLUGIN_DATA unset there is no coordinated location for the
+    // token, and without a token the engine refuses.
+    if (environment.CLAUDE_PLUGIN_DATA) issueVet(environment, canonicalKey(op.argv));
+  } catch (e) {
+    // The decision stands. No token was written, so the engine refuses.
   }
-
   return result;
 }
 

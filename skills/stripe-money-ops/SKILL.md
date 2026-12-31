@@ -16,7 +16,17 @@ These operations cannot be undone through the API. Stripe Support can withdraw a
 
 2. Run without `--confirm` first and show the engine CONFIRMATION REQUIRED preview to the user verbatim. This preview never resolves the secret, live or test, so it never costs a 1Password prompt.
 
-3. Only after explicit user approval in the same turn, re-run with `--confirm`. For live, this is three separate calls inside Claude Code, each its own approval: arm with `--live --arm-live` first (it arms and exits, exit 14), preview with `--live` alone (step 2 above), then execute with `--live --confirm`. The PreToolUse guard issues the vetting token each of these needs automatically, so no separate vetting step is needed here. If a live call is ever refused with exit 15, it carried no vetting token for that exact operation, because no permission gate parsed it as this engine (most likely an unusual shell construct); the fix is to run the plain operation again, not to retry the same unrecognised form. Working directly in a terminal with no guard active, re-running the same command changes nothing; run `stripe-x vet <resource> <action> --live` first, naming the same account, target id and registry as the call it authorises, and adding `--arm-live` to vet the arming step. It needs a real terminal.
+3. Only after explicit user approval in the same turn, re-run with `--confirm`. A live operation is three separate calls, and Claude Code asks the user before each one: arm with `--live --arm-live` (it arms the account for 5 minutes and exits, exit 14), preview with `--live` alone (step 2 above), then execute with `--live --confirm`.
+
+   - Write the whole command each time, on its own, with nothing before or after it. No `cd`, no pipe, no variable. Quotes are fine. An approval covers one exact command, once.
+
+   - Exit 15 means that no approval matched this exact command. Run it again as one plain command. If it was one already, ask the user to start a new session.
+
+   - Exit 12 means that the 5 minutes are over. Arm again.
+
+   - In auto, don't-ask and bypass mode, live calls are refused. Ask the user to switch to default mode.
+
+   - In a terminal without Claude Code, the user runs `stripe-x vet` followed by the whole command first, for each of the three.
 
 4. Never batch. For multiple targets use `--bulk-ids` and relay the scope review; proceed only with `--confirm-bulk` after approval.
 
@@ -24,4 +34,4 @@ These operations cannot be undone through the API. Stripe Support can withdraw a
 
 Refund a charge (test): `stripe-x refunds create --account idd --data charge=ch_123 --confirm`
 Cancel a subscription (test): `stripe-x subscriptions cancel --id sub_123 --account idd --confirm`
-Refund a charge (live, three calls): `stripe-x refunds create --account idd --live --arm-live` then show the preview with `--live`, then `--live --confirm`.
+Refund a charge (live, three calls): `stripe-x refunds create --account idd --data charge=ch_123 --live --arm-live`, then the same with `--live` for the preview, then the same with `--live --confirm`.

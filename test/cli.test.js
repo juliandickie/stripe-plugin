@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {run, EXIT} = require('../src/cli');
+const {arm} = require('../src/arming');
 
 function setup(accounts) {
   const dir = path.join(os.tmpdir(), 'cli-' + Math.random().toString(16).slice(2));
@@ -140,40 +141,37 @@ test('buildParams does not pollute Object.prototype via --data', async () => {
   assert.equal(r.exitCode, 10);
 });
 
-// Arming and executing are separately vetted operations now, so these tests
-// mint each token explicitly through `stripe-x vet`. Inside Claude Code the
-// PreToolUse guard does this automatically; from a terminal a human does it.
-// The vet call must name the SAME account and registry as the operation it
-// authorises, because both are part of the canonical key.
-function vetFor(env, opArgs) {
-  return run(['vet'].concat(opArgs), {env: env, isTTY: true});
+// A live command needs a vetting token for exactly that command. In Claude Code the
+// PreToolUse guard writes it when it asks the user; from a terminal a human does it.
+// This is one approval, and then the command that it approves.
+async function approved(args, ctx) {
+  const vetted = await run(['vet'].concat(args), {env: ctx.env, isTTY: true});
+  assert.equal(vetted.exitCode, 0, vetted.stdout);
+  return run(args, ctx);
 }
+
+function live(s, name, rec) {
+  return {env: {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_CODE_SESSION_ID: name, IDD_TEST: 'sk_test_idd'},
+    stripeFactory: fakeFactory(rec || []), opRunner: OP};
+}
+
+const DEL = (s, id) => ['customers', 'del', '--id', id, '--account', 'idd', '--live', '--accounts-file', s.regPath];
+const REFUND = (s, charge) => ['refunds', 'create', '--account', 'idd', '--data', 'charge=' + charge, '--live', '--accounts-file', s.regPath];
 
 test('--arm-live arms and exits without executing (exit 14)', async () => {
   const s = setup(ACCOUNTS);
   const rec = [];
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-arm', IDD_TEST: 'sk_test_idd'};
-  await vetFor(env, ['customers', 'create', '--live', '--arm-live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  const r = await run(['customers', 'create', '--account', 'idd', '--data', 'email=a@b.co',
-    '--live', '--arm-live', '--accounts-file', s.regPath],
-    {env: env, stripeFactory: fakeFactory(rec), opRunner: OP});
+  const r = await approved(['customers', 'create', '--account', 'idd', '--data', 'email=a@b.co',
+    '--live', '--arm-live', '--accounts-file', s.regPath], live(s, 'sess-arm', rec));
   assert.equal(r.exitCode, 14);
-  assert.match(r.stdout, /ARMED/);
+  assert.match(r.stdout, /ARMED.*300 seconds/);
   assert.equal(rec.length, 0);
 });
 
 test('REGRESSION: --live --arm-live --confirm must NOT execute in one call', async () => {
   const s = setup(ACCOUNTS);
   const rec = [];
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-oneshot', IDD_TEST: 'sk_test_idd'};
-  // Vetted for the arm, so it is the arm/execute SPLIT being tested here and
-  // not merely the absence of a token.
-  await vetFor(env, ['refunds', 'create', '--live', '--arm-live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  const r = await run(['refunds', 'create', '--account', 'idd', '--data', 'charge=ch_1',
-    '--live', '--arm-live', '--confirm', '--accounts-file', s.regPath],
-    {env: env, stripeFactory: fakeFactory(rec), opRunner: OP});
+  const r = await approved(REFUND(s, 'ch_1').concat('--arm-live', '--confirm'), live(s, 'sess-oneshot', rec));
   assert.equal(r.exitCode, 14);
   assert.equal(rec.length, 0, 'the one-shot live path must be closed');
 });
@@ -181,85 +179,73 @@ test('REGRESSION: --live --arm-live --confirm must NOT execute in one call', asy
 test('REGRESSION: an unvetted --arm-live cannot arm, so an obfuscated arm gets nowhere', async () => {
   const s = setup(ACCOUNTS);
   const rec = [];
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-armunvetted', IDD_TEST: 'sk_test_idd'};
-  const armed = await run(['refunds', 'create', '--account', 'idd',
-    '--live', '--arm-live', '--accounts-file', s.regPath],
-    {env: env, stripeFactory: fakeFactory(rec), opRunner: OP});
+  const ctx = live(s, 'sess-armunvetted', rec);
+  const armed = await run(REFUND(s, 'ch_1').concat('--arm-live'), ctx);
   assert.equal(armed.exitCode, 15);
   assert.match(armed.stdout, /no vetting token/i);
   // And because arming failed, the execution behind it is refused for want of
   // arming rather than sailing through on some other warm token.
-  const r = await run(['refunds', 'create', '--account', 'idd', '--data', 'charge=ch_1',
-    '--live', '--confirm', '--accounts-file', s.regPath],
-    {env: env, stripeFactory: fakeFactory(rec), opRunner: OP});
+  const r = await run(REFUND(s, 'ch_1').concat('--confirm'), ctx);
   assert.equal(r.exitCode, 12);
   assert.equal(rec.length, 0);
 });
 
-test('a token for one operation does not authorise a different live operation', async () => {
-  // The Critical this closes: under session-scoped vetting, any recent
-  // recognised call kept a token warm and this refund would have executed.
+test('an approval covers one exact command: any other account, target, field or step is refused', async () => {
   const s = setup(ACCOUNTS);
   const rec = [];
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-crossop', IDD_TEST: 'sk_test_idd'};
-  await vetFor(env, ['customers', 'create', '--live', '--arm-live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  const armed = await run(['customers', 'create', '--account', 'idd',
-    '--live', '--arm-live', '--accounts-file', s.regPath],
-    {env: env, stripeFactory: fakeFactory(rec), opRunner: OP});
-  assert.equal(armed.exitCode, 14);
-  // Vet a harmless live operation, exactly as ordinary traffic would.
-  await vetFor(env, ['customers', 'create', '--live', '--account', 'idd', '--accounts-file', s.regPath]);
-  // The account is armed and a live token is warm, but it names customers.create.
-  const r = await run(['refunds', 'create', '--account', 'idd', '--data', 'charge=ch_1',
-    '--live', '--confirm', '--accounts-file', s.regPath],
-    {env: env, stripeFactory: fakeFactory(rec), opRunner: OP});
-  assert.equal(r.exitCode, 15);
-  assert.equal(rec.length, 0, 'a warm token for another operation must not move money');
-});
-
-test('arm and vet then execute across calls does execute', async () => {
-  const s = setup(ACCOUNTS);
-  const rec = [];
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-two', IDD_TEST: 'sk_test_idd'};
-  const ctx = {env: env, stripeFactory: fakeFactory(rec), opRunner: OP};
-  await vetFor(env, ['customers', 'create', '--live', '--arm-live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  const armed = await run(['customers', 'create', '--account', 'idd',
-    '--live', '--arm-live', '--accounts-file', s.regPath], ctx);
-  assert.equal(armed.exitCode, 14);
+  const ctx = live(s, 'sess-exact', rec);
+  assert.equal((await approved(DEL(s, 'cus_1').concat('--arm-live'), ctx)).exitCode, 14);
+  const execute = DEL(s, 'cus_1').concat('--confirm');
+  await run(['vet'].concat(execute), {env: ctx.env, isTTY: true});
+  for (const other of [
+    DEL(s, 'cus_999').concat('--confirm'),
+    REFUND(s, 'ch_1').concat('--confirm'),
+    execute.concat('--data', 'x=1'),
+    execute.concat('--idempotency-key', 'k'),
+    DEL(s, 'cus_1'),
+  ]) {
+    assert.equal((await run(other, ctx)).exitCode, 15, other.join(' '));
+  }
   assert.equal(rec.length, 0);
-  // Arming alone is not sufficient for live execution: a vetting token naming
-  // this operation is also required, as issued by `stripe-x vet` here.
-  const vetted = await vetFor(env, ['customers', 'create', '--live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  assert.equal(vetted.exitCode, 0);
-  const r = await run(['customers', 'create', '--account', 'idd', '--data', 'email=a@b.co',
-    '--live', '--confirm', '--accounts-file', s.regPath], ctx);
-  assert.equal(r.exitCode, 0);
+  // None of those used up the approval, and it works once.
+  assert.equal((await run(execute, ctx)).exitCode, 0);
+  assert.equal((await run(execute, ctx)).exitCode, 15, 'one approval runs once');
   assert.equal(rec.length, 1);
   assert.equal(rec[0].apiKey, 'sk_live_idd');
+});
+
+test('a refund approval names its charge, which is in --data', async () => {
+  const s = setup(ACCOUNTS);
+  const ctx = live(s, 'sess-charge');
+  const refunded = [];
+  ctx.stripeFactory = () => ({refunds: {create: async (p, o) => { refunded.push(p); return {id: 're_1'}; }}});
+  await approved(REFUND(s, 'ch_1').concat('--arm-live'), ctx);
+  await run(['vet'].concat(REFUND(s, 'ch_1'), '--confirm'), {env: ctx.env, isTTY: true});
+  assert.equal((await run(REFUND(s, 'ch_2').concat('--confirm'), ctx)).exitCode, 15);
+  assert.equal((await run(REFUND(s, 'ch_1').concat('--confirm'), ctx)).exitCode, 0);
+  assert.deepEqual(refunded, [{charge: 'ch_1'}]);
+});
+
+test('live arming expires, for the engine and for the bridge', async () => {
+  const s = setup(ACCOUNTS);
+  const rec = [];
+  const ctx = live(s, 'sess-expire', rec);
+  arm('idd', ctx.env, Date.now() - 301 * 1000);
+  assert.equal((await approved(DEL(s, 'cus_1').concat('--confirm'), ctx)).exitCode, 12);
+  assert.equal((await approved(['cli', 'post', '/v1/refunds', '--account', 'idd', '--live', '--confirm', '--accounts-file', s.regPath], ctx)).exitCode, 12);
+  arm('idd', ctx.env, Date.now() - 299 * 1000);
+  assert.equal((await approved(DEL(s, 'cus_1').concat('--confirm'), ctx)).exitCode, 0);
+  assert.equal(rec.length, 1);
 });
 
 test('a live preview (no --confirm) returns exit 10 and never touches 1Password, even when armed and vetted', async () => {
   const s = setup(ACCOUNTS);
   const opCalls = [];
-  const spyOp = (argv) => { opCalls.push(argv); return OP(); };
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-preview', IDD_TEST: 'sk_test_idd'};
-  const ctx = {env: env, stripeFactory: fakeFactory([]), opRunner: spyOp};
-  await vetFor(env, ['customers', 'create', '--live', '--arm-live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  const armed = await run(['customers', 'create', '--account', 'idd',
-    '--live', '--arm-live', '--accounts-file', s.regPath], ctx);
-  assert.equal(armed.exitCode, 14);
-  const vetted = await vetFor(env, ['customers', 'create', '--live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  assert.equal(vetted.exitCode, 0);
+  const ctx = Object.assign(live(s, 'sess-preview'), {opRunner: (argv) => { opCalls.push(argv); return OP(); }});
+  assert.equal((await approved(DEL(s, 'cus_1').concat('--arm-live'), ctx)).exitCode, 14);
   // Armed and vetted, so neither the ARM nor the UNVETTED refusal can be
-  // what stops secret resolution below - only the deferred-resolveAccount
-  // fix under test can.
-  const r = await run(['customers', 'create', '--account', 'idd', '--data', 'email=a@b.co',
-    '--live', '--accounts-file', s.regPath], ctx);
+  // what stops secret resolution below - only the deferred resolveAccount can.
+  const r = await approved(DEL(s, 'cus_1'), ctx);
   assert.equal(r.exitCode, 10);
   assert.match(r.stdout, /CONFIRMATION REQUIRED/);
   assert.match(r.stdout, /account: idd/);
@@ -288,12 +274,8 @@ test('--arm-live across a fan-out is a usage error', async () => {
 test('--arm-live on a read arms and exits uniformly (no read/write distinction)', async () => {
   const s = setup(ACCOUNTS);
   const rec = [];
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-armread', IDD_TEST: 'sk_test_idd'};
-  await vetFor(env, ['customers', 'list', '--live', '--arm-live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  const r = await run(['customers', 'list', '--account', 'idd', '--live', '--arm-live',
-    '--accounts-file', s.regPath],
-    {env: env, stripeFactory: fakeFactory(rec), opRunner: OP});
+  const r = await approved(['customers', 'list', '--account', 'idd', '--live', '--arm-live',
+    '--accounts-file', s.regPath], live(s, 'sess-armread', rec));
   assert.equal(r.exitCode, 14);
   assert.match(r.stdout, /ARMED/);
   assert.equal(rec.length, 0);
@@ -304,120 +286,50 @@ test('--arm-live on a read arms and exits uniformly (no read/write distinction)'
 
 test('stripe-x vet with no TTY is refused (exit 2) and issues no token', async () => {
   const s = setup(ACCOUNTS);
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-vet-notty', IDD_TEST: 'sk_test_idd'};
-  const r = await run(['vet', 'customers', 'del', '--live', '--account', 'idd',
-    '--accounts-file', s.regPath], {env: env, isTTY: false});
+  const rec = [];
+  const ctx = live(s, 'sess-vet-notty', rec);
+  await approved(DEL(s, 'cus_1').concat('--arm-live'), ctx);
+  const r = await run(['vet'].concat(DEL(s, 'cus_1'), '--confirm'), {env: ctx.env, isTTY: false});
   assert.equal(r.exitCode, 2);
   assert.match(r.stdout, /must be run interactively/i);
-
-  // Prove no token was issued: arm (separately vetted), then the live
-  // destructive call must still be refused as unvetted rather than executed.
-  // The target id is part of the key, so the vet must name it too.
-  await vetFor(env, ['customers', 'del', '--id', 'cus_1', '--live', '--arm-live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  await run(['customers', 'del', '--id', 'cus_1', '--account', 'idd',
-    '--live', '--arm-live', '--accounts-file', s.regPath], {env: env, opRunner: OP});
-  const rec = [];
-  const r2 = await run(['customers', 'del', '--id', 'cus_1', '--account', 'idd',
-    '--live', '--confirm', '--accounts-file', s.regPath],
-    {env: env, stripeFactory: fakeFactory(rec), opRunner: OP});
-  assert.equal(r2.exitCode, 15);
+  assert.equal((await run(DEL(s, 'cus_1').concat('--confirm'), ctx)).exitCode, 15);
   assert.equal(rec.length, 0);
 });
 
-test('stripe-x vet with a TTY but no named operation is a usage error', async () => {
-  // A blanket token would reintroduce exactly the session-scoped hole the
-  // canonical key exists to close, so `vet` insists on naming an operation.
+test('stripe-x vet refuses a command that it cannot name, and one that is not live', async () => {
+  // A blanket token would reintroduce exactly the session-scoped hole that
+  // binding closes, so `vet` insists on a whole command.
   const s = setup(ACCOUNTS);
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-vet-bare', IDD_TEST: 'sk_test_idd'};
-  const r = await run(['vet'], {env: env, isTTY: true});
-  assert.equal(r.exitCode, 2);
-  assert.match(r.stdout, /authorises exactly one operation/i);
-});
-
-test('stripe-x vet without --live is a usage error', async () => {
-  const s = setup(ACCOUNTS);
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-vet-nolive', IDD_TEST: 'sk_test_idd'};
-  const r = await run(['vet', 'customers', 'del', '--account', 'idd'], {env: env, isTTY: true});
-  assert.equal(r.exitCode, 2);
-  assert.match(r.stdout, /requires --live/);
-});
-
-test('stripe-x vet with a TTY exits 0 and issues a token for the named operation', async () => {
-  const s = setup(ACCOUNTS);
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-vet-tty', IDD_TEST: 'sk_test_idd'};
-  const r = await vetFor(env, ['customers', 'del', '--id', 'cus_1', '--live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  assert.equal(r.exitCode, 0);
-  assert.match(r.stdout, /VETTED/);
-  assert.match(r.stdout, /customers\.del/);
-
-  // Prove a token was issued: arm, then the same live destructive call executes.
-  // The target id is part of the key, so the vet must name it too.
-  await vetFor(env, ['customers', 'del', '--id', 'cus_1', '--live', '--arm-live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  await run(['customers', 'del', '--id', 'cus_1', '--account', 'idd',
-    '--live', '--arm-live', '--accounts-file', s.regPath], {env: env, opRunner: OP});
-  const rec = [];
-  const r2 = await run(['customers', 'del', '--id', 'cus_1', '--account', 'idd',
-    '--live', '--confirm', '--accounts-file', s.regPath],
-    {env: env, stripeFactory: fakeFactory(rec), opRunner: OP});
-  assert.equal(r2.exitCode, 0);
-  assert.equal(rec.length, 1);
+  const tty = {env: live(s, 'sess-vet-bare').env, isTTY: true};
+  for (const [args, why] of [
+    [[], /exactly one command/i],
+    [['customers', 'del', '--account', 'idd'], /requires --live/],
+    [['customers', 'del', 'cus_1', '--live'], /not recognised: cus_1/],
+    [['customers', 'del', '--live', '--amount', '5'], /not recognised: --amount 5/],
+  ]) {
+    const r = await run(['vet'].concat(args), tty);
+    assert.equal(r.exitCode, 2, args.join(' '));
+    assert.match(r.stdout, why);
+  }
 });
 
 test('live destructive call: armed but NOT vetted -> exit 15, zero Stripe calls', async () => {
   const s = setup(ACCOUNTS);
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-armed-unvetted', IDD_TEST: 'sk_test_idd'};
-  // The target id is part of the key, so the vet must name it too.
-  await vetFor(env, ['customers', 'del', '--id', 'cus_1', '--live', '--arm-live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  await run(['customers', 'del', '--id', 'cus_1', '--account', 'idd',
-    '--live', '--arm-live', '--accounts-file', s.regPath], {env: env, opRunner: OP});
   const rec = [];
-  const r = await run(['customers', 'del', '--id', 'cus_1', '--account', 'idd',
-    '--live', '--confirm', '--accounts-file', s.regPath],
-    {env: env, stripeFactory: fakeFactory(rec), opRunner: OP});
+  const ctx = live(s, 'sess-armed-unvetted', rec);
+  await approved(DEL(s, 'cus_1').concat('--arm-live'), ctx);
+  const r = await run(DEL(s, 'cus_1').concat('--confirm'), ctx);
   assert.equal(r.exitCode, 15);
   assert.match(r.stdout, /no vetting token/i);
   assert.equal(rec.length, 0);
 });
 
-test('live destructive call: armed AND vetted -> exit 0, exactly one Stripe call', async () => {
+test('the default_account setting names the account when there is no --account, before the registry', async () => {
   const s = setup(ACCOUNTS);
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-armed-vetted', IDD_TEST: 'sk_test_idd'};
-  // The target id is part of the key, so the vet must name it too.
-  await vetFor(env, ['customers', 'del', '--id', 'cus_1', '--live', '--arm-live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  await run(['customers', 'del', '--id', 'cus_1', '--account', 'idd',
-    '--live', '--arm-live', '--accounts-file', s.regPath], {env: env, opRunner: OP});
-  await vetFor(env, ['customers', 'del', '--id', 'cus_1', '--live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
   const rec = [];
-  const r = await run(['customers', 'del', '--id', 'cus_1', '--account', 'idd',
-    '--live', '--confirm', '--accounts-file', s.regPath],
-    {env: env, stripeFactory: fakeFactory(rec), opRunner: OP});
-  assert.equal(r.exitCode, 0);
-  assert.equal(rec.length, 1);
-});
-
-test('a token for one target does not authorise the same operation on another', async () => {
-  // Without the target in the key, an approved `customers del --id cus_1`
-  // would still authorise deleting cus_999 for the rest of the TTL.
-  const s = setup(ACCOUNTS);
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-target', IDD_TEST: 'sk_test_idd'};
-  await vetFor(env, ['customers', 'del', '--id', 'cus_1', '--live', '--arm-live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  await run(['customers', 'del', '--id', 'cus_1', '--account', 'idd',
-    '--live', '--arm-live', '--accounts-file', s.regPath], {env: env, opRunner: OP});
-  await vetFor(env, ['customers', 'del', '--id', 'cus_1', '--live', '--account', 'idd',
-    '--accounts-file', s.regPath]);
-  const rec = [];
-  const r = await run(['customers', 'del', '--id', 'cus_999', '--account', 'idd',
-    '--live', '--confirm', '--accounts-file', s.regPath],
-    {env: env, stripeFactory: fakeFactory(rec), opRunner: OP});
-  assert.equal(r.exitCode, 15);
-  assert.equal(rec.length, 0, 'a token for cus_1 must not delete cus_999');
+  const env = {CLAUDE_PLUGIN_DATA: s.dir, IDD_TEST: 'sk_test_idd', CLAUDE_PLUGIN_OPTION_DEFAULT_ACCOUNT: 'acme'};
+  const r = await run(['customers', 'create', '--accounts-file', s.regPath], {env: env, stripeFactory: fakeFactory(rec)});
+  assert.match(r.stdout, /account: acme/);
 });
 
 test('TEST-mode destructive call needs no vetting at all and still works as before', async () => {
@@ -425,7 +337,7 @@ test('TEST-mode destructive call needs no vetting at all and still works as befo
   const rec = [];
   const r = await run(['customers', 'del', '--id', 'cus_1', '--account', 'idd',
     '--confirm', '--accounts-file', s.regPath],
-    {env: {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-testmode', IDD_TEST: 'sk_test_idd'},
+    {env: {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_CODE_SESSION_ID: 'sess-testmode', IDD_TEST: 'sk_test_idd'},
      stripeFactory: fakeFactory(rec)});
   assert.equal(r.exitCode, 0);
   assert.equal(rec.length, 1);
@@ -437,7 +349,7 @@ test('neither armed nor vetted: the arming refusal (exit 12) comes back first', 
   const rec = [];
   const r = await run(['customers', 'del', '--id', 'cus_1', '--account', 'idd',
     '--live', '--confirm', '--accounts-file', s.regPath],
-    {env: {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-neither', IDD_TEST: 'sk_test_idd'},
+    {env: {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_CODE_SESSION_ID: 'sess-neither', IDD_TEST: 'sk_test_idd'},
      stripeFactory: fakeFactory(rec), opRunner: OP});
   assert.equal(r.exitCode, 12);
   assert.match(r.stdout, /live mode not armed/i);
@@ -670,59 +582,38 @@ test('cli live non-read is refused unarmed (exit 12) and never resolves a key', 
   const calls = [];
   const opCalls = [];
   const r = await run(['cli', 'post', '/v1/refunds', '--account', 'idd', '--live', '--confirm', '--accounts-file', s.regPath],
-    {env: {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-cli-unarmed', IDD_TEST: 'sk_test_idd'},
+    {env: {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_CODE_SESSION_ID: 'sess-cli-unarmed', IDD_TEST: 'sk_test_idd'},
       cliSpawn: recordingSpawn(calls), opRunner: (argv) => { opCalls.push(argv); return OP(); }});
   assert.equal(r.exitCode, EXIT.ARM);
   assert.equal(calls.length, 0);
   assert.equal(opCalls.length, 0, 'a refused bridge call must cost no 1Password read');
 });
 
-test('cli live non-read armed but unvetted is refused (exit 15), zero spawns', async () => {
+test('a live bridge call runs once per approval, and only the approved call', async () => {
   const s = setup(ACCOUNTS);
   provisionBinary(s.dir);
   const calls = [];
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-cli-unvetted', IDD_TEST: 'sk_test_idd'};
-  await vetFor(env, ['cli', 'post', '--live', '--arm-live', '--account', 'idd', '--accounts-file', s.regPath]);
-  const armed = await run(['cli', 'post', '--account', 'idd', '--live', '--arm-live', '--accounts-file', s.regPath],
-    {env: env, cliSpawn: recordingSpawn(calls), opRunner: OP});
-  assert.equal(armed.exitCode, EXIT.ARMED);
-  const r = await run(['cli', 'post', '/v1/refunds', '--account', 'idd', '--live', '--confirm', '--accounts-file', s.regPath],
-    {env: env, cliSpawn: recordingSpawn(calls), opRunner: OP});
-  assert.equal(r.exitCode, EXIT.UNVETTED);
-  assert.match(r.stdout, /no vetting token/i);
+  const ctx = Object.assign(live(s, 'sess-cli'), {cliSpawn: recordingSpawn(calls)});
+  const cli = (...args) => ['cli'].concat(args, '--account', 'idd', '--live', '--accounts-file', s.regPath);
+  assert.equal((await run(cli('post', '/v1/refunds', '--arm-live'), ctx)).exitCode, EXIT.UNVETTED);
+  assert.equal((await approved(cli('post', '/v1/refunds', '--arm-live'), ctx)).exitCode, EXIT.ARMED);
+  const one = cli('delete', '/v1/customers/cus_1', '-d', 'x=1', '--confirm');
+  await run(['vet'].concat(one), {env: ctx.env, isTTY: true});
+  for (const other of [
+    cli('delete', '/v1/customers/cus_2', '-d', 'x=1', '--confirm'),
+    cli('delete', '/v1/customers/cus_1', '-d', 'x=2', '--confirm'),
+    cli('post', '/v1/refunds', '--confirm'),
+  ]) {
+    const r = await run(other, ctx);
+    assert.equal(r.exitCode, EXIT.UNVETTED, other.join(' '));
+    assert.match(r.stdout, /no vetting token/i);
+  }
   assert.equal(calls.length, 0, 'the live key must never reach the bundled CLI unvetted');
-});
-
-test('cli live non-read armed AND vetted spawns exactly once with the LIVE key', async () => {
-  const s = setup(ACCOUNTS);
-  provisionBinary(s.dir);
-  const calls = [];
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-cli-ok', IDD_TEST: 'sk_test_idd'};
-  await vetFor(env, ['cli', 'post', '--live', '--arm-live', '--account', 'idd', '--accounts-file', s.regPath]);
-  await run(['cli', 'post', '--account', 'idd', '--live', '--arm-live', '--accounts-file', s.regPath],
-    {env: env, cliSpawn: recordingSpawn(calls), opRunner: OP});
-  await vetFor(env, ['cli', 'post', '--live', '--account', 'idd', '--accounts-file', s.regPath]);
-  const r = await run(['cli', 'post', '/v1/refunds', '--account', 'idd', '--live', '--confirm', '--accounts-file', s.regPath],
-    {env: env, cliSpawn: recordingSpawn(calls), opRunner: OP});
-  assert.equal(r.exitCode, 0);
+  assert.equal((await run(one, ctx)).exitCode, 0);
+  assert.equal((await run(one, ctx)).exitCode, EXIT.UNVETTED);
   assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args, ['delete', '/v1/customers/cus_1', '-d', 'x=1']);
   assert.equal(calls[0].opts.env.STRIPE_API_KEY, 'sk_live_idd', 'resolved LIVE key injected');
-});
-
-test('a bridge token does not authorise a different subcommand', async () => {
-  const s = setup(ACCOUNTS);
-  provisionBinary(s.dir);
-  const calls = [];
-  const env = {CLAUDE_PLUGIN_DATA: s.dir, CLAUDE_SESSION_ID: 'sess-cli-crossop', IDD_TEST: 'sk_test_idd'};
-  await vetFor(env, ['cli', 'post', '--live', '--arm-live', '--account', 'idd', '--accounts-file', s.regPath]);
-  await run(['cli', 'post', '--account', 'idd', '--live', '--arm-live', '--accounts-file', s.regPath],
-    {env: env, cliSpawn: recordingSpawn(calls), opRunner: OP});
-  await vetFor(env, ['cli', 'post', '--live', '--account', 'idd', '--accounts-file', s.regPath]);
-  // Armed, and a live bridge token is warm, but it names `post`.
-  const r = await run(['cli', 'delete', '/v1/customers/cus_1', '--account', 'idd', '--live', '--confirm', '--accounts-file', s.regPath],
-    {env: env, cliSpawn: recordingSpawn(calls), opRunner: OP});
-  assert.equal(r.exitCode, EXIT.UNVETTED);
-  assert.equal(calls.length, 0);
 });
 
 test('cli listen on a connect account injects platform key AND --stripe-account', async () => {

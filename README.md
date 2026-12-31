@@ -23,28 +23,32 @@ Secret-bearing fields hold a reference, never a value. `op://Vault/Item/field` r
 
 ## Safety
 
-Three classes enforced inside the engine binary: reads run immediately; mutating and destructive operations print a confirmation preview and do not call Stripe without `--confirm`; destructive ones state irreversibility. Test mode is default; live writes need `--live`. `--arm-live` (live-mode arming) is its own call: it arms the session for one account and exits without executing (exit code 14), so execution always needs a separate, later `--live --confirm` call. Bulk writes over the threshold return a scope review. Multi-account fan-out is read-only.
+Three classes enforced inside the engine binary: reads run immediately; mutating and destructive operations print a confirmation preview and do not call Stripe without `--confirm`; destructive ones state irreversibility. Test mode is default; live writes need `--live`. `--arm-live` (live-mode arming) is its own call: it arms one account for 5 minutes and exits without executing (exit code 14), so execution always needs a separate, later `--live --confirm` call. Bulk writes over the threshold return a scope review. Multi-account fan-out is read-only.
 
 The engine enforces all of the above, but it cannot defend against a caller that writes its own flags. A `PreToolUse` hook is a required second layer that reads the harness permission mode and denies or escalates stripe-x calls Claude Code would otherwise run unattended (see Security below).
 
-Live mutating and destructive operations, live arming, and live calls through the `stripe-x cli` bridge all require a vetting token, proof that a permission gate saw that specific call, on top of arming. Inside Claude Code the `PreToolUse` guard issues one automatically, so this needs no separate step. Working directly in a terminal, run `stripe-x vet <resource> <action> --live` first, naming the same account, target id and registry as the call it authorises; it requires a real terminal (a TTY) and refuses otherwise. A live call carrying no token for that operation is refused, exit code 15.
+A live write is three commands, and Claude Code asks you before each one: arm, preview, run. The guard hook asks even when your settings allow Bash without a prompt.
 
-The token is bound to the call, not to the session. It is filed under a canonical key covering the account, resource, action, live flag, arm flag, target id and registry path, which the guard and the engine compute independently, so a token for `customers list` cannot authorise `refunds create --live`, an arming token cannot authorise the execution it armed for, and a token approved for one customer id cannot delete another. An invocation assembled at runtime that no text classifier can recognise produces no token at all, and is therefore refused rather than allowed.
+```
+stripe-x refunds create --account idd --data charge=ch_1 --live --arm-live
+stripe-x refunds create --account idd --data charge=ch_1 --live
+stripe-x refunds create --account idd --data charge=ch_1 --live --confirm
+```
 
-Three limits worth stating plainly. In a `stripe-x cli` call the token covers the subcommand only, so a token for `cli delete /v1/customers/cus_1` also covers `cli delete /v1/customers/cus_2`, and a live `cli` call with a flag the guard does not know, such as `-d`, never gets one. The target is bound through `--id` and `--bulk-ids` but not through `--data`, so for an operation whose target lives in `--data` (`refunds create --data charge=ch_1`) a warm token still authorises the same operation against a different charge until it expires. The TTY requirement on `stripe-x vet` is a presence heuristic, not proof of a human, and tools such as `script` and `expect` defeat it.
+- **An approval covers one exact command, once.** Every argument counts: the account, the target, each `--data` field, `--confirm`, and everything after `cli`. An approved refund of `ch_1` cannot refund `ch_2`, and it cannot run twice.
+- **An approval and an arming both last 5 minutes.**
+- **Live writes work in default, plan and accept-edits mode only.** In auto, don't-ask and bypass mode the guard refuses them.
+- **Write the command on its own.** Quotes are fine. With anything before or after it, such as `cd folder &&` or a pipe, or with a variable in it, there is no approval and the engine refuses (exit code 15).
 
-## Known fault
+In a terminal there is no guard, so approve each command yourself: run `stripe-x vet` followed by the whole command, and then the command. `vet` needs a real terminal.
 
-Live writes are always refused, inside Claude Code (exit 12 or 15) and in a plain terminal. Two causes add up:
+How it works: the guard writes a vetting token for the command that it read, and the engine looks for a token for the arguments that it received. Neither tells the other anything, so a command that the shell puts together at run time has no token.
 
-- The guard hook stores its vetting token in the plugin's data folder, and commands run through the Bash tool are not told where that folder is.
-- The hook and the engine share a token only when `CLAUDE_SESSION_ID` is set. Claude Code sets `CLAUDE_CODE_SESSION_ID` instead, and a plain terminal sets neither, so a token never outlives the command that made it. That includes `stripe-x vet`.
+Two limits worth stating plainly. The guard writes the token before you answer, because no hook runs after an approval. A command that you refuse therefore leaves a token for that same command, for 5 minutes. A program that hides that command from the guard could still use it. And the terminal check in `stripe-x vet` shows that a terminal is there, not that a person is: tools such as `script` and `expect` defeat it.
 
-Reads, and writes in test mode, work when you name the registry and the account:
+## Settings
 
-- The `accounts_file` and `bulk_threshold` settings do not reach the engine, so pass `--accounts-file`. Without it the engine looks in `~/.claude/stripe-x/accounts.json`.
-- Nothing reads the `default_account` setting. Pass `--account`, or set `default_account` in the registry.
-- `stripe-x cli` looks for the Stripe CLI in `~/.claude/plugins/data/stripe`, and the SessionStart hook installs it in the plugin's own data folder. Run `scripts/install-stripe-cli.sh` through the Bash tool to put it where the engine looks.
+The plugin settings `accounts_file`, `default_account` and `bulk_threshold` reach the engine through a `SessionStart` hook. Start a new session after you change one, or after you install the plugin. `default_account` in the settings comes before `default_account` in the registry.
 
 ## What you get
 
@@ -60,4 +64,4 @@ stripe-node 23.4.0, Stripe API 2026-12-16.endive, Node 20 or later, Stripe CLI p
 
 ## Security
 
-No secrets in the repo. Two hooks: `SessionStart` installs the npm dependency and provisions the Stripe CLI; `PreToolUse` gates stripe-x Bash calls (see Safety above) whenever Claude Code is in a permission mode that would not otherwise prompt - `auto`, `dontAsk`, `bypassPermissions`, or any unrecognised mode. Review before installing.
+No secrets in the repo. Two hooks: `SessionStart` installs the npm dependency, provisions the Stripe CLI, and passes the plugin's folder and settings to Bash commands in the variable `STRIPE_X_ENV`; `PreToolUse` asks before every live stripe-x write (see Safety above), and gates all stripe-x calls whenever Claude Code is in a permission mode that would not otherwise prompt - `auto`, `dontAsk`, `bypassPermissions`, or any unrecognised mode. Review before installing.

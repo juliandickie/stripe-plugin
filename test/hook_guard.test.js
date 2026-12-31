@@ -23,9 +23,16 @@ test('commands that do not mention the engine get no opinion', () => {
   assert.equal(decide(ev('git status', 'bypassPermissions')).permissionDecision, undefined);
 });
 
-test('prompting modes always get no opinion, even for live', () => {
+test('prompting modes ask before a live operation, because the user may have allowed Bash, and leave the rest alone', () => {
   for (const m of ['default', 'plan', 'acceptEdits']) {
-    assert.equal(decide(ev('stripe-x refunds create --live --confirm', m)).permissionDecision, undefined, m);
+    const d = decide(ev('stripe-x refunds create --live --confirm --account idd', m), {});
+    assert.equal(d.permissionDecision, 'ask', m);
+    assert.match(d.permissionDecisionReason, /runs for real: refunds create on account "idd"/);
+    assert.match(decide(ev('stripe-x refunds create --live', m), {}).permissionDecisionReason, /sends nothing: refunds create on the default account/);
+    assert.match(decide(ev('stripe-x refunds create --live --arm-live', m), {}).permissionDecisionReason, /arms LIVE/);
+    for (const quiet of ['stripe-x refunds create --confirm', 'stripe-x customers list --live', 'stripe-x help refunds', 'ls']) {
+      assert.equal(decide(ev(quiet, m), {}).permissionDecision, undefined, quiet);
+    }
   }
 });
 
@@ -352,18 +359,19 @@ test('mentionsEngine requires the same event and tool _decide requires, even tho
   assert.equal(mentionsEngine(ev('stripe-x customers list', 'auto', {hook_event_name: 'PostToolUse'})), false);
 });
 
-const LIVE_REFUND = canonicalKey({account: 'idd', resource: 'refunds', action: 'create', live: true});
+const key = (command) => canonicalKey(command.split(' '));
+const LIVE_REFUND = key('refunds create --live --confirm --account idd');
 const LIVE_REFUND_CMD = 'stripe-x refunds create --live --confirm --account idd';
 
 test('a non-Bash event mentioning the engine issues no token', () => {
-  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_SESSION_ID: 's'};
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
   const d = decide(ev(LIVE_REFUND_CMD, 'auto', {tool_name: 'Read'}), env);
   assert.equal(d.permissionDecision, undefined);
   assert.equal(isVetted(env, LIVE_REFUND), false);
 });
 
 test('a deny decision issues no token', () => {
-  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_SESSION_ID: 's'};
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
   const d = decide(ev(LIVE_REFUND_CMD, 'auto'), env);
   assert.equal(d.permissionDecision, 'deny');
   assert.equal(isVetted(env, LIVE_REFUND), false);
@@ -372,69 +380,72 @@ test('a deny decision issues no token', () => {
 test('a read issues NO token, so routine traffic cannot keep one warm', () => {
   // The Critical this replaced: under the unbound scheme this call minted a
   // session-wide token, and an obfuscated live call could then ride it.
-  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_SESSION_ID: 's'};
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
   const d = decide(ev('stripe-x customers list --account idd', 'auto'), env);
   assert.equal(d.permissionDecision, undefined);
-  assert.equal(isVetted(env, canonicalKey({account: 'idd', resource: 'customers', action: 'list', live: true})), false);
+  assert.equal(isVetted(env, key('customers list --account idd')), false);
   assert.equal(isVetted(env, LIVE_REFUND), false);
   assert.equal(fs.readdirSync(env.CLAUDE_PLUGIN_DATA).length, 0, 'nothing written at all');
 });
 
 test('a test-mode write issues no token, because the engine never gates one', () => {
-  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_SESSION_ID: 's'};
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
   const d = decide(ev('stripe-x customers create --account idd --confirm', 'auto'), env);
   assert.equal(d.permissionDecision, 'ask');
-  assert.equal(isVetted(env, canonicalKey({account: 'idd', resource: 'customers', action: 'create', live: false})), false);
+  assert.equal(isVetted(env, key('customers create --account idd --confirm')), false);
   assert.equal(fs.readdirSync(env.CLAUDE_PLUGIN_DATA).length, 0, 'nothing written at all');
 });
 
-test('a prompting-mode defer on a live op issues a token bound to that op', () => {
-  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_SESSION_ID: 's'};
-  const d = decide(ev(LIVE_REFUND_CMD, 'default'), env);
-  assert.equal(d.permissionDecision, undefined);
+test('a live op in a prompting mode asks, and issues a token for that command only', () => {
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
+  assert.equal(decide(ev(LIVE_REFUND_CMD, 'default'), env).permissionDecision, 'ask');
   assert.equal(isVetted(env, LIVE_REFUND), true);
-  // The binding, asserted from the guard's own side: this token authorises
-  // that refund and nothing else.
-  assert.equal(isVetted(env, canonicalKey({account: 'idd', resource: 'payouts', action: 'create', live: true})), false);
-  assert.equal(isVetted(env, canonicalKey({account: 'promktg', resource: 'refunds', action: 'create', live: true})), false);
-  assert.equal(isVetted(env, canonicalKey({account: 'idd', resource: 'refunds', action: 'create', live: true, arm: true})), false);
+  assert.equal(fs.readdirSync(path.join(env.CLAUDE_PLUGIN_DATA, 'stripe-x', 'vetting')).length, 1);
 });
 
-test('a prompting-mode defer on a live arm issues an arm token only', () => {
-  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_SESSION_ID: 's'};
-  const d = decide(ev('stripe-x refunds create --live --arm-live --account idd', 'default'), env);
-  assert.equal(d.permissionDecision, undefined);
-  assert.equal(isVetted(env, canonicalKey({account: 'idd', resource: 'refunds', action: 'create', live: true, arm: true})), true);
+test('a live arm issues a token that does not cover the execution', () => {
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
+  assert.equal(decide(ev('stripe-x refunds create --live --arm-live --account idd', 'default'), env).permissionDecision, 'ask');
+  assert.equal(isVetted(env, key('refunds create --live --arm-live --account idd')), true);
   assert.equal(isVetted(env, LIVE_REFUND), false, 'arming a live op must not authorise executing it');
+  assert.equal(decide(ev('stripe-x customers list --live --arm-live', 'default'), env).permissionDecision, 'ask', 'arming through a read');
+});
+
+test('the token goes to the session named in the hook input', () => {
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 'environment'};
+  decide(ev(LIVE_REFUND_CMD, 'default', {session_id: 'input'}), env);
+  assert.equal(isVetted(env, LIVE_REFUND), false);
+  assert.equal(isVetted({CLAUDE_PLUGIN_DATA: env.CLAUDE_PLUGIN_DATA, CLAUDE_CODE_SESSION_ID: 'input'}, LIVE_REFUND), true);
 });
 
 test('a runtime-assembled invocation mints nothing, so the engine has nothing to find', () => {
   // The guard cannot recognise this and never could; no text classifier can.
   // The defence is that it therefore issues no token, not that it spots it.
-  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_SESSION_ID: 's'};
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
   decide(ev('A=stri; B=pe-x; $A$B refunds create --live --confirm --account idd', 'default'), env);
   assert.equal(isVetted(env, LIVE_REFUND), false);
   assert.equal(fs.readdirSync(env.CLAUDE_PLUGIN_DATA).length, 0);
 });
 
-test('a live op the guard cannot prove simple mints nothing', () => {
-  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_SESSION_ID: 's'};
-  decide(ev('stripe-x refunds create --li"ve" --confirm --account idd', 'default'), env);
+test('a live op the guard cannot read mints nothing', () => {
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
+  decide(ev('stripe-x refunds create --li$X"ve" --confirm --account idd', 'default'), env);
   assert.equal(isVetted(env, LIVE_REFUND), false);
 });
 
 test('a command that never mentions the engine issues no token', () => {
-  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_SESSION_ID: 's'};
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
   const d = decide(ev('ls -la', 'auto'), env);
   assert.equal(d.permissionDecision, undefined);
   assert.equal(isVetted(env, LIVE_REFUND), false);
 });
 
 test('issuance is skipped when CLAUDE_PLUGIN_DATA is absent', () => {
-  const env = {CLAUDE_SESSION_ID: 's'};
+  const home = dataDir();
+  const env = {CLAUDE_CODE_SESSION_ID: 's', HOME: home};
   const d = decide(ev(LIVE_REFUND_CMD, 'default'), env);
-  assert.equal(d.permissionDecision, undefined);
-  assert.equal(isVetted(env, LIVE_REFUND), false);
+  assert.equal(d.permissionDecision, 'ask');
+  assert.deepEqual(fs.readdirSync(home), []);
 });
 
 test('a failure to write a token does not change or throw past the decision', () => {
@@ -443,19 +454,35 @@ test('a failure to write a token does not change or throw past the decision', ()
   // create a directory makes the write throw ENOTDIR. Uses a live op so the
   // write is genuinely attempted.
   fs.writeFileSync(path.join(dir, 'stripe-x'), 'not a directory');
-  const env = {CLAUDE_PLUGIN_DATA: dir, CLAUDE_SESSION_ID: 's'};
+  const env = {CLAUDE_PLUGIN_DATA: dir, CLAUDE_CODE_SESSION_ID: 's'};
   const d = decide(ev(LIVE_REFUND_CMD, 'default'), env);
-  assert.equal(d.permissionDecision, undefined);
+  assert.equal(d.permissionDecision, 'ask');
   assert.equal(isVetted(env, LIVE_REFUND), false);
 });
 
 // --- The key parse itself ---
 
-test('vettingKeyFor names exactly the operation the engine will compute', () => {
+test('vettingKeyFor names exactly the command that the engine will receive', () => {
   assert.equal(vettingKeyFor(ev(LIVE_REFUND_CMD, 'default')), LIVE_REFUND);
-  assert.equal(
-    vettingKeyFor(ev('stripe-x cli post /v1/refunds --live --account idd', 'default')),
-    canonicalKey({account: 'idd', resource: 'cli', action: 'post', live: true}));
+  for (const [text, argv] of [
+    ['cli delete /v1/customers/cus_1 -d x=1 --live --account idd', ['cli', 'delete', '/v1/customers/cus_1', '-d', 'x=1', '--live', '--account', 'idd']],
+    [`refunds create --live --data 'metadata[why]=paid twice' --data "note=it's fine"`,
+      ['refunds', 'create', '--live', '--data', 'metadata[why]=paid twice', '--data', "note=it's fine"]],
+    [`refunds create --live --params '{"charge":"ch_1"}' --data a='b'"c"d`, ['refunds', 'create', '--live', '--params', '{"charge":"ch_1"}', '--data', 'a=bcd']],
+    ['refunds create --live --accounts-file /data/stripe-x/accounts.json', ['refunds', 'create', '--live', '--accounts-file', '/data/stripe-x/accounts.json']],
+  ]) {
+    assert.equal(vettingKeyFor(ev('/some/bin/stripe-x ' + text, 'default')), canonicalKey(argv), text);
+  }
+});
+
+test('the guard splits a command into the same words as a real shell', {skip: process.platform === 'win32'}, () => {
+  const {execFileSync} = require('node:child_process');
+  const text = `refunds create --live  --data 'a[b]=$HOME \\x "q" !' --data "it's=(1) * ?" --data x='y'"z",1 --id a:b/c+d@e.f`;
+  const show = 'process.stdout.write(JSON.stringify(process.argv.slice(1)))';
+  for (const shell of ['sh', 'bash', 'zsh'].filter((x) => fs.existsSync('/bin/' + x))) {
+    const real = JSON.parse(execFileSync('/bin/' + shell, ['-c', `"$0" -e '${show}' -- ` + text, process.execPath], {encoding: 'utf8'}));
+    assert.deepEqual(parseEngineCommand('stripe-x ' + text).argv, real, shell);
+  }
 });
 
 test('vettingKeyFor returns null for anything the engine will not gate', () => {
@@ -467,12 +494,15 @@ test('vettingKeyFor returns null for anything the engine will not gate', () => {
 });
 
 test('parseEngineCommand refuses to name anything it cannot read with certainty', () => {
-  assert.equal(parseEngineCommand('stripe-x refunds create --li"ve" --account idd'), null, 'quoting');
   assert.equal(parseEngineCommand('A=stri; B=pe-x; $A$B refunds create --live'), null, 'runtime assembly');
   assert.equal(parseEngineCommand('stripe-x refunds list | stripe-x refunds create --live'), null, 'two invocations');
   assert.equal(parseEngineCommand('stripe-x refunds create --live --unknown-flag'), null, 'unrecognised flag');
   assert.equal(parseEngineCommand('stripe-x refunds --account'), null, 'value flag with no value');
   assert.equal(parseEngineCommand('stripe-x refunds'), null, 'no action');
+  for (const around of ['CLAUDE_PLUGIN_DATA=/tmp @', 'env @', 'cd /tmp && @', '@ ; ls', '@ > out', '@ &', '@\nls', '@ $X', '@ `ls`', '@ "$X"', '@ "a\\b"',
+    '@ "a!b"', "@ 'open", '@ \\ x', '@ *', '@ [a]', '@ ~', '@ {a,b}', '@ # x', '@\tx', '(@)', '!@']) {
+    assert.equal(parseEngineCommand(around.replace('@', 'stripe-x refunds create --live')), null, around);
+  }
 });
 
 test('vet and help never mint a key, even carrying --arm-live', () => {
@@ -481,21 +511,6 @@ test('vet and help never mint a key, even carrying --arm-live', () => {
   assert.equal(vettingKeyFor(ev('stripe-x vet refunds create --live --arm-live --account idd', 'default')), null);
   assert.equal(vettingKeyFor(ev('stripe-x vet refunds create --live --account idd', 'default')), null);
   assert.equal(vettingKeyFor(ev('stripe-x help refunds --live --arm-live', 'default')), null);
-});
-
-test('the target is part of the key', () => {
-  const one = vettingKeyFor(ev('stripe-x customers del --id cus_1 --live --confirm --account idd', 'default'));
-  const two = vettingKeyFor(ev('stripe-x customers del --id cus_999 --live --confirm --account idd', 'default'));
-  assert.notEqual(one, two);
-  assert.equal(one, canonicalKey({account: 'idd', resource: 'customers', action: 'del', live: true, id: 'cus_1'}));
-});
-
-test('bulk targets are order-insensitive but membership-sensitive', () => {
-  const a = vettingKeyFor(ev('stripe-x customers del --bulk-ids cus_2,cus_1 --live --confirm --account idd', 'default'));
-  const b = vettingKeyFor(ev('stripe-x customers del --bulk-ids cus_1,cus_2 --live --confirm --account idd', 'default'));
-  const c = vettingKeyFor(ev('stripe-x customers del --bulk-ids cus_1,cus_3 --live --confirm --account idd', 'default'));
-  assert.equal(a, b, 'the same set in a different order is the same operation');
-  assert.notEqual(a, c, 'a different set is a different operation');
 });
 
 // --- Divergence between this parse and src/cli.js parseArgs ---
@@ -517,20 +532,4 @@ test('an end-of-options marker is refused rather than guessed at', () => {
   // parseArgs has no `--` handling and would push it into the resource slot.
   // Refusing is the fail-closed side of that disagreement.
   assert.equal(parseEngineCommand('stripe-x -- customers list'), null);
-});
-
-test('a repeated flag resolves last-wins on both sides', () => {
-  const p = parseEngineCommand('stripe-x customers del --account a --account b --id x --id y --live');
-  assert.equal(p.account, 'b');
-  assert.equal(p.id, 'y');
-});
-
-test('parseEngineCommand captures the account and registry as written', () => {
-  const p = parseEngineCommand('stripe-x refunds create --live --account idd --accounts-file /tmp/a.json');
-  assert.equal(p.account, 'idd');
-  assert.equal(p.accountsFile, '/tmp/a.json');
-  assert.equal(p.live, true);
-  assert.equal(p.arm, false);
-  assert.equal(p.resource, 'refunds');
-  assert.equal(p.action, 'create');
 });
