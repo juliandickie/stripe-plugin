@@ -8,7 +8,7 @@ The vetting token is bound to the exact command, not to the session. `canonicalK
 
 The guard and the engine are separate processes, and Claude Code gives the plugin's folder and settings to the first one only. `hooks/session-env.js` passes them on in `STRIPE_X_ENV`, and `bin/stripe-x` reads that. `src/session.js` holds the folder and the session id for both. `test/live_flow.test.js` runs the real processes with only what each one really gets. Keep it that way: every other test hands both sides one environment, and live writes were broken from the first version while those tests passed.
 
-RESIDUALS, do not describe this layer as stronger than it is. The guard writes the token before the user answers, so a refused command leaves a token for that same command until it expires. Any program that runs as the user can write a token file itself. The `stripe-x vet` TTY check is a presence heuristic, not proof of a human. See docs/SESSION-HANDOFF-2026-08-02b.md (local-only, `docs/` is gitignored) for older state and open work.
+RESIDUALS, do not describe this layer as stronger than it is. The guard writes the token before the user answers, and drops unused ones at the next Bash command, so only a program that is already running can use the token of a refused command. Two live commands at the same time can lose a token this way, and the engine then refuses one of them. Any program that runs as the user can write a token file itself. The `stripe-x vet` TTY check is a presence heuristic, not proof of a human. See docs/SESSION-HANDOFF-2026-08-02b.md (local-only, `docs/` is gitignored) for older state and open work.
 
 ## Layout rules
 

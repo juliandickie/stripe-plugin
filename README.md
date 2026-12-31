@@ -44,7 +44,7 @@ In a terminal there is no guard, so approve each command yourself: run `stripe-x
 
 How it works: the guard writes a vetting token for the command that it read, and the engine looks for a token for the arguments that it received. Neither tells the other anything, so a command that the shell puts together at run time has no token.
 
-Two limits worth stating plainly. The guard writes the token before you answer, because no hook runs after an approval. A command that you refuse therefore leaves a token for that same command, for 5 minutes. A program that hides that command from the guard could still use it. And the terminal check in `stripe-x vet` shows that a terminal is there, not that a person is: tools such as `script` and `expect` defeat it.
+Two limits worth stating plainly. The guard writes the token before you answer, because no hook runs after an approval. A token that nothing used is dropped at the next Bash command, so a later command cannot use the approval of one that you refused. A program that is already running could use it before then. And the terminal check in `stripe-x vet` shows that a terminal is there, not that a person is: tools such as `script` and `expect` defeat it.
 
 ## Settings
 

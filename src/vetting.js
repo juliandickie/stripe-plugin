@@ -38,8 +38,9 @@
 //   1. The PreToolUse guard, whenever it reads a stripe-x command that the
 //      engine will gate, and does not deny it. It always asks the user then.
 //      The token is written before the user answers, because no hook runs
-//      after an approval. A command that the user refuses therefore leaves a
-//      token until it expires, for that same command only.
+//      after an approval. So the guard first drops the unused tokens of the
+//      session, at every Bash command, and a later command cannot use the
+//      token of one that the user refused.
 //   2. `stripe-x vet <the whole command>`, which requires a TTY. Claude Code's
 //      Bash tool has no controlling terminal, so an agent cannot mint a token
 //      this way, while a human at a terminal can. Treat the TTY requirement as
@@ -119,4 +120,13 @@ function useToken(env, key, now) {
   }
 }
 
-module.exports = {issue, isVetted, useToken, isFresh, tokenPath, canonicalKey, ttlSeconds, DEFAULT_TTL_SECONDS, KEY_VERSION};
+// Drops every token of this session that nothing has used.
+function revokeAll(env) {
+  const dir = path.join(stateDir(env), 'vetting');
+  if (!fs.existsSync(dir)) return;
+  for (const name of fs.readdirSync(dir)) {
+    if (name.startsWith(sessionId(env) + '.')) fs.rmSync(path.join(dir, name), {force: true});
+  }
+}
+
+module.exports = {issue, isVetted, useToken, revokeAll, isFresh, tokenPath, canonicalKey, ttlSeconds, DEFAULT_TTL_SECONDS, KEY_VERSION};

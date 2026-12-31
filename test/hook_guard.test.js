@@ -411,6 +411,19 @@ test('a live arm issues a token that does not cover the execution', () => {
   assert.equal(decide(ev('stripe-x customers list --live --arm-live', 'default'), env).permissionDecision, 'ask', 'arming through a read');
 });
 
+test('the next Bash command drops the token of a command that the user refused, in this session only', () => {
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
+  const other = Object.assign({}, env, {CLAUDE_CODE_SESSION_ID: 's2'});
+  for (const next of ['A=stri; B=pe-x; $A$B refunds create --live --confirm --account idd', 'ls', 'stripe-x payouts create --live']) {
+    decide(ev(LIVE_REFUND_CMD, 'default'), env);
+    decide(ev(LIVE_REFUND_CMD, 'default'), other);
+    assert.equal(isVetted(env, LIVE_REFUND), true);
+    decide(ev(next, 'default'), env);
+    assert.equal(isVetted(env, LIVE_REFUND), false, next);
+    assert.equal(isVetted(other, LIVE_REFUND), true, 'another session');
+  }
+});
+
 test('the token goes to the session named in the hook input', () => {
   const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 'environment'};
   decide(ev(LIVE_REFUND_CMD, 'default', {session_id: 'input'}), env);

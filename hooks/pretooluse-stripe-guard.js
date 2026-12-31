@@ -38,7 +38,7 @@
 // currently correct and one that is structurally correct.
 const {classify} = require('../src/classify');
 const {camelizePath} = require('../src/dispatch');
-const {issue: issueVet, canonicalKey} = require('../src/vetting');
+const {issue: issueVet, revokeAll, canonicalKey} = require('../src/vetting');
 const {classifyCliSub, BRIDGE_FLAGS} = require('../src/cli_bridge');
 
 const ENGINE = 'stripe-x';
@@ -323,6 +323,8 @@ function decide(input, env) {
   // A throwing guard must never fail open.
   let result;
   try {
+    // The user may have refused the last live command, and its token is still there.
+    if (environment.CLAUDE_PLUGIN_DATA) revokeAll(environment);
     result = _decide(input);
   } catch (e) {
     return deny('Stripe call refused: the permission guard could not evaluate this command.');
