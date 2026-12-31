@@ -104,6 +104,11 @@ test('Terminal reader payment and refund steps, Issuing authorization approve an
   ]) assert.equal(pathClass(p), 'destructive', p);
 });
 
+test('a Terminal software rollout is destructive to start or advance, and mutating to create or pause', () => {
+  for (const p of ['terminal.deployPlans.activate', 'terminal.deployPlans.advance']) assert.equal(pathClass(p), 'destructive', p);
+  for (const p of ['terminal.deployPlans.create', 'terminal.deployPlans.pause']) assert.equal(pathClass(p), 'mutating', p);
+});
+
 test('test helpers in Terminal and Issuing stay mutating', () => {
   for (const p of [
     'testHelpers.terminal.readers.presentPaymentMethod', 'testHelpers.issuing.authorizations.capture',
