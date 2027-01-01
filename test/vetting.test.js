@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {issue, isVetted, useToken, tokenPath, canonicalKey, TTL_SECONDS} = require('../src/vetting');
+const {issue, isVetted, useToken, revokeAll, tokenPath, canonicalKey, TTL_SECONDS} = require('../src/vetting');
 
 function dataDir() {
   const d = path.join(os.tmpdir(), 'vet-' + Math.random().toString(16).slice(2));
@@ -70,7 +70,12 @@ test('a token works once', () => {
   assert.equal(useToken(env, REFUND, now + TTL_MS + 1), false, 'too old');
   assert.equal(useToken(env, REFUND, now), true);
   assert.equal(useToken(env, REFUND, now), false);
-  assert.deepEqual(fs.readdirSync(path.join(env.CLAUDE_PLUGIN_DATA, 'stripe-x', 'vetting')), [], 'nothing is left behind');
+  assert.deepEqual(fs.readdirSync(path.join(env.CLAUDE_PLUGIN_DATA, 'stripe-x', 'vetting')).filter((f) => !f.endsWith('.used')), []);
+  issue(env, REFUND, now);
+  revokeAll(env);
+  assert.equal(useToken(env, REFUND, now), false, 'dropped');
+  issue(env, REFUND, now);
+  assert.equal(useToken(env, REFUND, now), true, 'the same command, approved again');
 });
 
 test('the stored key is authoritative, not the filename digest', () => {
@@ -163,7 +168,7 @@ test('absent session id does not collide with a caller who pins the literal stri
 });
 
 test('when several processes use one token at the same moment, never more than one gets it', async () => {
-  // Deleting the file told two of them that they had it, on macOS.
+  // Deleting the file told two of them that they had it on macOS, and renaming it did on Windows.
   const {spawn} = require('node:child_process');
   const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 'race'};
   const keys = Array.from({length: 300}, (_, i) => canonicalKey(['refunds', 'create', String(i)]));
@@ -177,7 +182,7 @@ test('when several processes use one token at the same moment, never more than o
   })));
   const all = won.flat();
   assert.equal(new Set(all).size, all.length, 'a token that two processes got');
-  // Windows lets nobody rename a file that another process has open, so there a collision can cost the approval.
+  // A token that one process is removing cannot be read on Windows, so there a collision can cost the approval.
   assert.ok(process.platform === 'win32' ? all.length > 0 : all.length === keys.length, String(all.length));
 });
 

@@ -88,38 +88,46 @@ function issue(env, key, now) {
   fs.mkdirSync(t.dir, {recursive: true});
   const stamp = typeof now === 'number' ? now : Date.now();
   const tmp = t.file + '.' + process.pid + '.' + stamp + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({issued: stamp, key: key}));
+  fs.writeFileSync(tmp, JSON.stringify({issued: stamp, key: key, id: crypto.randomUUID()}));
   fs.renameSync(tmp, t.file);
   return stamp;
 }
 
-function isVetted(env, key, now) {
+// The token for this command while it is valid, or null.
+function readToken(env, key, now) {
   // A caller with no key has not identified a command, so it cannot have been
   // vetted for one. Fail closed rather than throwing into the money path.
-  if (typeof key !== 'string' || key.length === 0) return false;
-  let parsed;
+  if (typeof key !== 'string' || key.length === 0) return null;
   try {
-    parsed = JSON.parse(fs.readFileSync(tokenPath(env, key).file, 'utf8'));
+    const token = JSON.parse(fs.readFileSync(tokenPath(env, key).file, 'utf8'));
+    return token.key === key && isFresh(token.issued, now) ? token : null;
   } catch (e) {
-    return false;
+    return null;
   }
-  return parsed.key === key && isFresh(parsed.issued, now);
 }
 
-// One approval runs once. A rename has one winner when two processes race for the
-// token. Deleting it does not: on macOS both can be told that they deleted it.
+function isVetted(env, key, now) {
+  return readToken(env, key, now) !== null;
+}
+
+// One approval runs once. Only one process can create a file that must not exist
+// yet, so the marker decides between two that race for the same token. Do not take
+// the token by deleting or renaming it: on macOS two processes can both be told that
+// they deleted a file, and on Windows that they renamed it.
+// shortcut: the empty markers stay, one for each live command that ran; sweep them if that is ever many
 function useToken(env, key, now) {
-  if (!isVetted(env, key, now)) return false;
+  const token = readToken(env, key, now);
+  if (!token) return false;
   const file = tokenPath(env, key).file;
   try {
-    fs.renameSync(file, file + '.used');
+    fs.writeFileSync(file + '.' + token.id + '.used', '', {flag: 'wx'});
   } catch (e) {
     return false;
   }
   try {
-    fs.rmSync(file + '.used', {force: true});
+    fs.rmSync(file, {force: true});
   } catch (e) {
-    // Windows refuses while another process reads it. The token is taken all the same.
+    // Windows refuses while another process reads it. The marker stops a second use.
   }
   return true;
 }
@@ -129,7 +137,7 @@ function revokeAll(env) {
   const dir = path.join(stateDir(env), 'vetting');
   if (!fs.existsSync(dir)) return;
   for (const name of fs.readdirSync(dir)) {
-    if (!name.startsWith(sessionId(env) + '.')) continue;
+    if (!name.startsWith(sessionId(env) + '.') || name.endsWith('.used')) continue;
     try {
       fs.rmSync(path.join(dir, name), {force: true});
     } catch (e) {
