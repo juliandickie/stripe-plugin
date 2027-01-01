@@ -116,7 +116,11 @@ function useToken(env, key, now) {
   } catch (e) {
     return false;
   }
-  fs.rmSync(file + '.used', {force: true});
+  try {
+    fs.rmSync(file + '.used', {force: true});
+  } catch (e) {
+    // Windows refuses while another process reads it. The token is taken all the same.
+  }
   return true;
 }
 

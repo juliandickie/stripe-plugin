@@ -573,7 +573,7 @@ test('parseEngineCommand refuses to name anything it cannot read with certainty'
   assert.equal(parseEngineCommand('stripe-x refunds create --live --unknown-flag'), null, 'unrecognised flag');
   assert.equal(parseEngineCommand('stripe-x refunds --account'), null, 'value flag with no value');
   assert.equal(parseEngineCommand('stripe-x refunds'), null, 'no action');
-  for (const around of ['CLAUDE_PLUGIN_DATA=/tmp @', 'X=/tmp/stripe-x payouts create --live', '@ 2>&1 | cat', '@ \\ ', '@ 2>file', '@ "\u202e"', "@ '\u001b[2K'", 'env @', 'cd /tmp && @', '@ ; ls', '@ > out', '@ &', '@\nls', '@ $X', '@ `ls`', '@ "`ls`"', '@ \\a\nls', '@ a\\\nb', '@ =ls', "@ ''=ls", '@ \u00a0', '@ \r', '@ 2>&1 2>&1', '@ "$X"', '@ "a\\b"',
+  for (const around of ['CLAUDE_PLUGIN_DATA=/tmp @', 'X=/tmp/stripe-x payouts create --live', '@ 2>&1 | cat', '@ \\ ', '@ 2>file', '@ "\u202e"', '@ "\u00a0"', "@ '\u2028'", "@ '\u3164'", "@ '\u2800'", "@ '\u001b[2K'", 'env @', 'cd /tmp && @', '@ ; ls', '@ > out', '@ &', '@\nls', '@ $X', '@ `ls`', '@ "`ls`"', '@ \\a\nls', '@ a\\\nb', '@ =ls', "@ ''=ls", '@ \u00a0', '@ \r', '@ 2>&1 2>&1', '@ "$X"', '@ "a\\b"',
     "@ 'open", '@ \\ x', '@ *', '@ [a]', '@ ~', '@ {a,b}', '@ # x', '@\tx', '(@)', '!@']) {
     assert.equal(parseEngineCommand(around.replace('@', 'stripe-x refunds create --live')), null, around);
   }

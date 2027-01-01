@@ -229,9 +229,11 @@ function _decide(input) {
 // It also made the patterns below so slow that the hook ran out of time, and then
 // Claude Code runs the command without the question. Keep that check first.
 const PADDING = /[ \n\t\\]{40}/;
+// Every other blank, such as a no-break space, a line separator or an empty Hangul letter.
+const ODD_BLANK = /[^\S \n\t]|[\u115f\u1160\u2800\u3164\uffa0]/;
 const WORD = /(?:[A-Za-z0-9_\-./,=:@+]|'(?:[^'\p{C}]|[\n\t])*'|"(?:[^"$`\\\p{C}]|[\n\t])*"|\\')+/gu;
 function shellWords(cmd) {
-  if (cmd.length > 20000 || PADDING.test(cmd)) return null;
+  if (cmd.length > 20000 || PADDING.test(cmd) || ODD_BLANK.test(cmd)) return null;
   const words = [];
   const rest = cmd.replace(/^[ \n]+|[ \n]+$/g, '').replace(/ (?: |\\\n)*2>&1$/, '').replace(WORD, (text) => {
     const word = text.replace(/'([^']*)'|"([^"]*)"|\\(')/g, '$1$2$3');
