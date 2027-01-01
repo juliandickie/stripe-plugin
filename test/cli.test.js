@@ -239,6 +239,13 @@ test('a live write needs --account, whatever the default is, and a live read doe
     assert.equal(r.exitCode, 2, args.join(' '));
     assert.match(r.stdout, /needs --account/);
   }
+  // One account in the registry, so these name it too, but not as the question showed it.
+  const one = setup({accounts: {idd: ACCOUNTS.accounts.idd}});
+  for (const account of ['all', 'idd,', ' idd ']) {
+    const r = await approved(['customers', 'del', '--id', 'cus_1', '--live', '--confirm', '--account', account, '--accounts-file', one.regPath], ctx);
+    assert.equal(r.exitCode, 2, account);
+    assert.match(r.stdout, /exact name of one account/);
+  }
   assert.equal(rec.length, 0);
   assert.equal((await run(['customers', 'list', '--live', '--accounts-file', s.regPath], ctx)).exitCode, 0);
 });

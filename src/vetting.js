@@ -39,7 +39,7 @@
 //      engine will gate, and does not deny it. It always asks the user then.
 //      The token is written before the user answers, because no hook runs
 //      after an approval. So the guard first drops the unused tokens of the
-//      session, whenever Claude starts a shell command or a skill, and a later
+//      session, whenever Claude starts a shell command, a skill or a subagent, and a later
 //      command cannot use the token of one that the user refused. Two commands
 //      at the same moment can therefore cost a false refusal, also when one of
 //      them comes from a subagent.
@@ -125,7 +125,12 @@ function revokeAll(env) {
   const dir = path.join(stateDir(env), 'vetting');
   if (!fs.existsSync(dir)) return;
   for (const name of fs.readdirSync(dir)) {
-    if (name.startsWith(sessionId(env) + '.')) fs.rmSync(path.join(dir, name), {force: true});
+    if (!name.startsWith(sessionId(env) + '.')) continue;
+    try {
+      fs.rmSync(path.join(dir, name), {force: true});
+    } catch (e) {
+      // Go on with the rest.
+    }
   }
 }
 

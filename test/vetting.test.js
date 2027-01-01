@@ -70,6 +70,7 @@ test('a token works once', () => {
   assert.equal(useToken(env, REFUND, now + TTL_MS + 1), false, 'too old');
   assert.equal(useToken(env, REFUND, now), true);
   assert.equal(useToken(env, REFUND, now), false);
+  assert.deepEqual(fs.readdirSync(path.join(env.CLAUDE_PLUGIN_DATA, 'stripe-x', 'vetting')), [], 'nothing is left behind');
 });
 
 test('the stored key is authoritative, not the filename digest', () => {

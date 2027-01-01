@@ -19,7 +19,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Skill",
+        "matcher": "Bash|PowerShell|Skill|Agent",
         "hooks": [
           {
             "type": "command",

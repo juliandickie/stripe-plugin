@@ -99,7 +99,7 @@ function unvetted() {
 // With no --account the default decides, and that can differ between Claude Code
 // and a terminal. The person who approves must see where the money moves.
 function noAccount() {
-  return {exitCode: EXIT.USAGE, stdout: 'Usage error: a live write needs --account <name>. Nothing was sent to Stripe.'};
+  return {exitCode: EXIT.USAGE, stdout: 'Usage error: a live write needs --account with the exact name of one account. Nothing was sent to Stripe.'};
 }
 
 function armed(accountName) {
@@ -224,13 +224,15 @@ async function run(argv, ctx) {
 
   const segment = camelizePath(a.resource).split('.').pop();
   const cls = classify(segment, a.action);
-  if (a.live && !a.account && (a.armLive || cls !== 'read')) return noAccount();
   let names;
   try {
     names = expandAccounts(reg, a.account || reg.default_account);
   } catch (e) {
     return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: scrubSecrets(e.message)}})};
   }
+
+  // `all` and `name,` can also come down to one account, but the question showed them as written.
+  if (a.live && (a.armLive || cls !== 'read') && !isFanOut(names) && a.account !== names[0]) return noAccount();
 
   // Arming is its own invocation. It never executes, even with --confirm,
   // so live execution always costs two separate tool calls and therefore

@@ -411,6 +411,37 @@ test('a live arm issues a token that does not cover the execution', () => {
   assert.equal(decide(ev('stripe-x customers list --live --arm-live --account idd', 'default'), env).permissionDecision, 'ask', 'arming through a read');
 });
 
+test('a padded command gets no token, and never makes the guard slow', () => {
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
+  const start = Date.now();
+  for (const pad of [' ', '\n', '\\\n', ' \\\n', '\t', "'' ", "'", '"', 'a ', '"$']) {
+    for (const size of [60, 300000]) {
+      const cmd = 'stripe-x refunds create --live --account idd ' + pad.repeat(size) + ' --confirm';
+      decide(ev(cmd, 'default'), env);
+      if (size > 60 || /^[ \n\t\\]+$/.test(pad)) assert.equal(vettingKeyFor(ev(cmd, 'default')), null, JSON.stringify(pad) + size);
+    }
+  }
+  assert.ok(Date.now() - start < 5000, (Date.now() - start) + ' ms for all of them');
+});
+
+test('the question is printed before the token exists', () => {
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
+  const seen = [];
+  const result = decide(ev(LIVE_REFUND_CMD, 'default'), env, (d) => seen.push([d.permissionDecision, isVetted(env, LIVE_REFUND)]));
+  assert.deepEqual(seen, [['ask', false]]);
+  assert.equal(result.permissionDecision, 'ask');
+  assert.equal(isVetted(env, LIVE_REFUND), true);
+});
+
+test('one token that cannot be removed does not save the others', () => {
+  const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
+  fs.mkdirSync(path.join(env.CLAUDE_PLUGIN_DATA, 'stripe-x', 'vetting', 's.0'), {recursive: true});
+  decide(ev(LIVE_REFUND_CMD, 'default'), env);
+  assert.equal(isVetted(env, LIVE_REFUND), true);
+  decide(ev('ls', 'default'), env);
+  assert.equal(isVetted(env, LIVE_REFUND), false);
+});
+
 test('the next Bash command drops the token of a command that the user refused, in this session only', () => {
   const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
   const other = Object.assign({}, env, {CLAUDE_CODE_SESSION_ID: 's2'});
@@ -441,10 +472,10 @@ test('a broken token folder does not touch other Bash commands', () => {
   assert.deepEqual(decide(ev('git status', 'default'), {CLAUDE_PLUGIN_DATA: dir}), {});
 });
 
-test('a refused command is also dropped when the next shell is PowerShell or a skill', () => {
+test('a refused command is also dropped when PowerShell, a skill or a subagent starts next', () => {
   const matcher = require('../hooks/hooks.json').hooks.PreToolUse[0].matcher.split('|');
   const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 's'};
-  for (const tool of ['Bash', 'PowerShell', 'Skill']) {
+  for (const tool of ['Bash', 'PowerShell', 'Skill', 'Agent']) {
     assert.ok(matcher.includes(tool), tool);
     decide(ev(LIVE_REFUND_CMD, 'default'), env);
     assert.equal(isVetted(env, LIVE_REFUND), true);
@@ -520,7 +551,7 @@ test('vettingKeyFor names exactly the command that the engine will receive', () 
 test('the guard splits a command into the same words as a real shell', {skip: process.platform === 'win32'}, () => {
   const {execFileSync} = require('node:child_process');
   const text = `refunds create --live  --data 'a[b]=$HOME \\x "q" !' --data "it's=(1) * ? Thanks!" --data x='y'"z",1 \\\n   --id a:b/c+d@e.f `
-    + `--data 'name=O'\\''Brien' --data 'x 2>&1 y' --params '{\n  "a": "Zo\u00eb"\n}' 2>&1`;
+    + `--data 'name=O'\\''Brien' --data 'x 2>&1 y' --params '{\n\t"a": "Zo\u00eb"\n}'  \\\n  2>&1`;
   const show = 'process.stdout.write(JSON.stringify(process.argv.slice(1)))';
   for (const shell of ['sh', 'bash', 'zsh'].filter((x) => fs.existsSync('/bin/' + x))) {
     const real = JSON.parse(execFileSync('/bin/' + shell, ['-c', `"$0" -e '${show}' -- ` + text, process.execPath], {encoding: 'utf8'}));
@@ -542,7 +573,7 @@ test('parseEngineCommand refuses to name anything it cannot read with certainty'
   assert.equal(parseEngineCommand('stripe-x refunds create --live --unknown-flag'), null, 'unrecognised flag');
   assert.equal(parseEngineCommand('stripe-x refunds --account'), null, 'value flag with no value');
   assert.equal(parseEngineCommand('stripe-x refunds'), null, 'no action');
-  for (const around of ['CLAUDE_PLUGIN_DATA=/tmp @', 'X=/tmp/stripe-x payouts create --live', '@ 2>&1 | cat', '@ \\ ', '@ 2>file', '@ "\u202e"', "@ '\u001b[2K'", 'env @', 'cd /tmp && @', '@ ; ls', '@ > out', '@ &', '@\nls', '@ $X', '@ `ls`', '@ "`ls`"', '@ \\a\nls', '@ a\\\nb', '@ =ls', '@ \u00a0', '@ \r', '@ 2>&1 2>&1', '@ "$X"', '@ "a\\b"',
+  for (const around of ['CLAUDE_PLUGIN_DATA=/tmp @', 'X=/tmp/stripe-x payouts create --live', '@ 2>&1 | cat', '@ \\ ', '@ 2>file', '@ "\u202e"', "@ '\u001b[2K'", 'env @', 'cd /tmp && @', '@ ; ls', '@ > out', '@ &', '@\nls', '@ $X', '@ `ls`', '@ "`ls`"', '@ \\a\nls', '@ a\\\nb', '@ =ls', "@ ''=ls", '@ \u00a0', '@ \r', '@ 2>&1 2>&1', '@ "$X"', '@ "a\\b"',
     "@ 'open", '@ \\ x', '@ *', '@ [a]', '@ ~', '@ {a,b}', '@ # x', '@\tx', '(@)', '!@']) {
     assert.equal(parseEngineCommand(around.replace('@', 'stripe-x refunds create --live')), null, around);
   }

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const fs = require('node:fs');
 // PreToolUse guard for the stripe-x engine.
 //
 // This guard decides whether a Bash command that invokes the stripe-x engine
@@ -223,11 +224,18 @@ function _decide(input) {
 // stand between two of them, so there is no operator, and the text is one command.
 // zsh replaces a word that starts with =, so that is out too. A closing 2>&1
 // changes no word.
-const WORD = /(?:[A-Za-z0-9_\-./,=:@+]|'(?:[^'\p{C}]|\n)*'|"(?:[^"$`\\\p{C}]|\n)*"|\\')+/gu;
+//
+// A long blank stretch could push part of the command out of sight in the prompt.
+// It also made the patterns below so slow that the hook ran out of time, and then
+// Claude Code runs the command without the question. Keep that check first.
+const PADDING = /[ \n\t\\]{40}/;
+const WORD = /(?:[A-Za-z0-9_\-./,=:@+]|'(?:[^'\p{C}]|[\n\t])*'|"(?:[^"$`\\\p{C}]|[\n\t])*"|\\')+/gu;
 function shellWords(cmd) {
+  if (cmd.length > 20000 || PADDING.test(cmd)) return null;
   const words = [];
-  const rest = cmd.replace(/^[ \n]+|[ \n]+$/g, '').replace(/ 2>&1$/, '').replace(WORD, (word) => {
-    words.push(word.replace(/'([^']*)'|"([^"]*)"|\\(')/g, '$1$2$3'));
+  const rest = cmd.replace(/^[ \n]+|[ \n]+$/g, '').replace(/ (?: |\\\n)*2>&1$/, '').replace(WORD, (text) => {
+    const word = text.replace(/'([^']*)'|"([^"]*)"|\\(')/g, '$1$2$3');
+    words.push(word);
     return word.startsWith('=') ? '=' : 'W';
   });
   return /^W(?:(?:\\\n)* (?: |\\\n)*W)*$/.test(rest) ? words : null;
@@ -320,7 +328,10 @@ function askLive(op) {
     + op.resource + ' ' + op.action + ' on ' + account + '. Your approval covers exactly this command, once.');
 }
 
-function decide(input, env) {
+// `say` prints the decision. It comes before the token is written, so a guard that
+// is stopped half way never leaves a token without its question.
+function decide(input, env, say) {
+  const print = say || (() => {});
   const environment = Object.assign({}, env || process.env);
   // The engine gets this same id from Claude Code in its environment.
   if (input && input.session_id) environment.CLAUDE_CODE_SESSION_ID = input.session_id;
@@ -328,15 +339,16 @@ function decide(input, env) {
   try {
     if (environment.CLAUDE_PLUGIN_DATA) revokeAll(environment);
   } catch (e) {
-    // The engine takes a token by renaming it, so one that cannot be removed here
-    // cannot be used there. An error must not stop every other Bash command.
+    // An error must not stop every other Bash command. At worst a token stays until
+    // it expires.
   }
   // A throwing guard must never fail open.
   let result;
+  let op = null;
   try {
     result = _decide(input);
   } catch (e) {
-    return deny('Stripe call refused: the permission guard could not evaluate this command.');
+    result = deny('Stripe call refused: the permission guard could not evaluate this command.');
   }
 
   // A live operation that is not denied must still be able to run, and
@@ -344,17 +356,25 @@ function decide(input, env) {
   // `deny` withholds it. This happens here, after the decision is computed,
   // never inside _decide, so _decide stays a pure classifier and every side
   // effect of this module lives in one place.
-  if (result.permissionDecision === 'deny') return result;
-  try {
-    const op = gatedOperation(input);
-    if (!op) return result;
-    if (!op.account) return deny('A live Stripe write must name its account, so that the question can show it. Add --account <name>.');
+  if (result.permissionDecision !== 'deny') {
+    try {
+      op = gatedOperation(input);
+    } catch (e) {
+      // No token then, so the engine refuses.
+    }
+    if (op && !op.account) {
+      op = null;
+      result = deny('A live Stripe write must name its account, so that the question can show it. Add --account <name>.');
+    }
     // The token says that a gate saw this command, so there must be a gate. A
     // prompting mode has none when the user has allowed Bash in their settings.
-    if (!result.permissionDecision) result = askLive(op);
+    if (op && !result.permissionDecision) result = askLive(op);
+  }
+  print(result);
+  try {
     // With CLAUDE_PLUGIN_DATA unset there is no coordinated location for the
     // token, and without a token the engine refuses.
-    if (environment.CLAUDE_PLUGIN_DATA) issueVet(environment, canonicalKey(op.argv));
+    if (op && environment.CLAUDE_PLUGIN_DATA) issueVet(environment, canonicalKey(op.argv));
   } catch (e) {
     // The decision stands. No token was written, so the engine refuses.
   }
@@ -369,7 +389,8 @@ function emit(d) {
   const out = Object.keys(d).length === 0
     ? {}
     : {hookSpecificOutput: Object.assign({hookEventName: 'PreToolUse'}, d)};
-  process.stdout.write(JSON.stringify(out));
+  // writeSync, because a stream may still hold the text when the token is written.
+  fs.writeSync(1, JSON.stringify(out));
 }
 
 if (require.main === module) {
@@ -379,7 +400,7 @@ if (require.main === module) {
   process.stdin.on('end', () => {
     let input = null;
     try { input = JSON.parse(raw); } catch (e) { input = null; }
-    emit(decide(input, process.env));
+    decide(input, process.env, emit);
   });
 }
 
