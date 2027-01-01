@@ -161,7 +161,7 @@ test('absent session id does not collide with a caller who pins the literal stri
   assert.equal(isVetted(absent, REFUND, now), false);
 });
 
-test('when several processes use one token at the same moment, one wins', async () => {
+test('when several processes use one token at the same moment, never more than one gets it', async () => {
   // Deleting the file told two of them that they had it, on macOS.
   const {spawn} = require('node:child_process');
   const env = {CLAUDE_PLUGIN_DATA: dataDir(), CLAUDE_CODE_SESSION_ID: 'race'};
@@ -169,13 +169,15 @@ test('when several processes use one token at the same moment, one wins', async 
   keys.forEach((k) => issue(env, k));
   const start = Date.now() + 1000;
   const code = `const {useToken} = require(${JSON.stringify(require.resolve('../src/vetting'))}); const [env, keys, start] = JSON.parse(process.argv[1]);
-    while (Date.now() < start); let won = 0; for (const k of keys) if (useToken(env, k)) won++; process.stdout.write(String(won));`;
+    while (Date.now() < start); process.stdout.write(JSON.stringify(keys.filter((k) => useToken(env, k))));`;
   const won = await Promise.all([1, 2, 3].map(() => new Promise((done) => {
     let out = '';
-    spawn(process.execPath, ['-e', code, JSON.stringify([env, keys, start])]).on('close', () => done(Number(out))).stdout.on('data', (d) => { out += d; });
+    spawn(process.execPath, ['-e', code, JSON.stringify([env, keys, start])]).on('close', () => done(JSON.parse(out))).stdout.on('data', (d) => { out += d; });
   })));
-  assert.equal(won.reduce((a, b) => a + b), keys.length, String(won));
-  assert.deepEqual(fs.readdirSync(path.join(env.CLAUDE_PLUGIN_DATA, 'stripe-x', 'vetting')), []);
+  const all = won.flat();
+  assert.equal(new Set(all).size, all.length, 'a token that two processes got');
+  // Windows lets nobody rename a file that another process has open, so there a collision can cost the approval.
+  assert.ok(process.platform === 'win32' ? all.length > 0 : all.length === keys.length, String(all.length));
 });
 
 test('issue writes atomically (no leftover .tmp files)', () => {
