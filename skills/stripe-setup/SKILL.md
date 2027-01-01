@@ -3,7 +3,7 @@ name: stripe-setup
 description: Set up the stripe plugin. Use when the user asks to (1) configure Stripe accounts, (2) add or change Stripe API keys, (3) install the Stripe CLI, or (4) verify Stripe connectivity. Scaffolds the multi-account registry and provisions the bundled Stripe CLI.
 disable-model-invocation: true
 user-invocable: true
-allowed-tools: Bash Read Write
+allowed-tools: Read Write
 ---
 
 # Stripe Setup

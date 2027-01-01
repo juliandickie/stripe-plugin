@@ -1,4 +1,5 @@
 'use strict';
+const {scrubSecrets} = require('./errors');
 const fs = require('node:fs');
 const path = require('node:path');
 const {assertRefAcceptable} = require('./secrets');
@@ -25,7 +26,7 @@ function loadRegistry(p) {
   try {
     reg = JSON.parse(raw);
   } catch (e) {
-    throw new Error('Accounts registry at ' + p + ' is not valid JSON: ' + e.message);
+    throw new Error('Accounts registry at ' + p + ' is not valid JSON: ' + scrubSecrets(e.message));
   }
   if (!reg || typeof reg.accounts !== 'object' || reg.accounts === null || Array.isArray(reg.accounts)) {
     throw new Error('Accounts registry must contain an "accounts" object.');

@@ -18,7 +18,8 @@ test('env: is acceptable for test but refused for live', () => {
 test('a literal secret is refused with the account and field named', () => {
   assert.throws(() => assertRefAcceptable('sk_test_abc', ctxTest), /idd/);
   assert.throws(() => assertRefAcceptable('sk_test_abc', ctxTest), /test_secret_key/);
-  assert.throws(() => assertRefAcceptable('sk_test_abc', ctxTest), /Plaintext/);
+  assert.throws(() => assertRefAcceptable('sk_test_abc', ctxTest),
+    (e) => /Plaintext/.test(e.message) && !/sk_test_abc/.test(e.message));
 });
 
 test('an empty or non-string ref is refused', () => {

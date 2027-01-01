@@ -7,12 +7,12 @@ function shouldRun(env) {
 
 function listTools() {
   return [
-    {name: 'stripe_call', description: 'Call any Stripe endpoint via the engine. Args mirror the stripe-x CLI grammar; the binary still enforces confirmation, arming, and fan-out rules.',
-      inputSchema: {type: 'object', required: ['resource', 'action'], properties: {
+    {name: 'stripe_call', description: 'Call any Stripe endpoint via the engine. Test mode only. Args mirror the stripe-x CLI grammar; the binary still enforces confirmation and fan-out rules.',
+      inputSchema: {type: 'object', required: ['resource', 'action'], additionalProperties: false, properties: {
         resource: {type: 'string'}, action: {type: 'string'}, account: {type: 'string'},
-        live: {type: 'boolean'}, id: {type: 'string'}, params: {type: 'object'},
+        id: {type: 'string'}, params: {type: 'object'},
         expand: {type: 'array', items: {type: 'string'}}, all: {type: 'boolean'},
-        confirm: {type: 'boolean'}, confirm_bulk: {type: 'boolean'}, arm_live: {type: 'boolean'},
+        confirm: {type: 'boolean'}, confirm_bulk: {type: 'boolean'},
         limit: {type: 'number'}, api_version: {type: 'string'}, idempotency_key: {type: 'string'},
         bulk_ids: {type: 'array', items: {type: 'string'}}, table: {type: 'boolean'},
         accounts_file: {type: 'string'}}}},
@@ -56,6 +56,28 @@ function listAccounts(env) {
 }
 
 async function handleCall(input, ctx) {
+  // The permission guard sees Bash only, so a live call through here would skip it.
+  if (input.live || input.arm_live) return {exitCode: 2, stdout: 'Live calls are not available through the shim. Nothing was sent to Stripe. Run stripe-x in a shell.'};
+  const known = listTools()[0].inputSchema.properties;
+  const extra = Object.keys(input).filter((k) => !Object.prototype.hasOwnProperty.call(known, k));
+  if (extra.length) return {exitCode: 2, stdout: 'Not recognised: ' + extra.join(', ') + '. Nothing was sent to Stripe. Put API fields in params.'};
+  // toArgv leaves an empty value out, and an account left out means the default one. A comma
+  // inside a list item would make two items of it.
+  const isText = (v) => typeof v === 'string' && v.trim() !== '';
+  const wrong = Object.keys(input).filter((k) => {
+    const v = input[k];
+    switch (known[k].type) {
+      case 'string': return !isText(v);
+      case 'array': return !Array.isArray(v) || !v.length || !v.every((x) => isText(x) && !x.includes(','));
+      case 'object': return !v || typeof v !== 'object' || Array.isArray(v);
+      default: return typeof v !== known[k].type;
+    }
+  });
+  if (wrong.length) return {exitCode: 2, stdout: 'Empty or of the wrong type: ' + wrong.join(', ') + '. Nothing was sent to Stripe. Leave out what you do not need.'};
+  // A name that starts with a dash would be read as a flag.
+  if ([input.resource, input.action].some((x) => String(x).startsWith('-'))) return {exitCode: 2, stdout: 'A resource or action never starts with a dash. Nothing was sent to Stripe.'};
+  // The Stripe CLI writes straight to stdout, which here is the protocol stream.
+  if (input.resource === 'cli') return {exitCode: 2, stdout: 'The cli bridge is not available through the shim. Run stripe-x cli in a shell.'};
   return run(toArgv(input), ctx || {});
 }
 

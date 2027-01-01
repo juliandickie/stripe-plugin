@@ -67,7 +67,8 @@ test('checksum verify FAILS CLOSED on substituted filename (no extract)', () => 
   assert.doesNotMatch(r.out, /EXTRACT_REACHED/);
 });
 
-test('checksum verify PASSES and reaches extract on a correct hash', () => {
+// The installer refuses Windows, where shasum is missing.
+test('checksum verify PASSES and reaches extract on a correct hash', {skip: process.platform === 'win32'}, () => {
   const data = Buffer.from('the real binary bytes');
   const r = runVerify(sha256(data) + '  app.tar.gz\n', data);
   assert.equal(r.status, 0);

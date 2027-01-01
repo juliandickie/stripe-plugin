@@ -1,7 +1,7 @@
 ---
 name: stripe-multi-account
 description: Run one Stripe read across many or all accounts and consolidate. Use when the user asks for a cross-account view, for example (1) total balances across all accounts, (2) all active subscriptions across the group, (3) every open dispute across accounts, or (4) compare a metric across businesses. Read-only by construction.
-allowed-tools: Bash Read
+allowed-tools: Read
 ---
 
 # Stripe Multi-Account

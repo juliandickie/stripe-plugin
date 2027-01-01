@@ -36,6 +36,8 @@ process.stdin.on('data', (d) => {
 });
 
 async function handle(msg) {
+  // A notification has no id and gets no reply.
+  if (!msg || msg.id === undefined) return;
   function reply(result) {
     process.stdout.write(JSON.stringify({jsonrpc: '2.0', id: msg.id, result: result}) + '\n');
   }
@@ -49,8 +51,10 @@ async function handle(msg) {
     if (msg.params && msg.params.name === 'stripe_accounts') {
       return reply({content: [{type: 'text', text: JSON.stringify(listAccounts(process.env), null, 2)}], isError: false});
     }
-    const r = await handleCall((msg.params && msg.params.arguments) || {}, {});
+    const r = await handleCall((msg.params && msg.params.arguments) || {}, {})
+      .catch((e) => ({exitCode: 1, stdout: JSON.stringify({error: {message: e.message}})}));
     return reply({content: [{type: 'text', text: r.stdout}], isError: r.exitCode !== 0});
   }
-  reply({});
+  if (msg.method === 'ping') return reply({});
+  process.stdout.write(JSON.stringify({jsonrpc: '2.0', id: msg.id, error: {code: -32601, message: 'Method not found: ' + msg.method}}) + '\n');
 }

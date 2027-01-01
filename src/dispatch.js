@@ -23,6 +23,9 @@ function resolveMethod(client, resourcePath, action) {
   return {fn: node[action].bind(node), resourceSegment: segs[segs.length - 1]};
 }
 
+// The SDK refuses a larger autoPagingToArray limit.
+const AUTO_PAGE_CAP = 10000;
+
 function genIdempotencyKey() {
   return 'stripex-' + crypto.randomUUID();
 }
@@ -45,24 +48,33 @@ async function callStripe(client, resourcePath, action, req) {
   // entire surface with no per-action allowlist - including id-first actions
   // like paymentIntents.confirm and singletons like balance.retrieve (no id).
   const hasId = req.id !== undefined && req.id !== null && req.id !== '';
+  if (hasId && fn.length <= 2) {
+    throw new Error('Operation "' + resourcePath + '.' + action + '" does not take --id. Pass filters or fields as --data key=value.');
+  }
+  // A child object needs its parent's id as well: (parent, child, params, options).
+  const ids = !hasId ? [] : fn.length >= 4 ? String(req.id).split(',') : [req.id];
+  if (hasId && fn.length >= 4 && (ids.length !== fn.length - 2 || ids.some((x) => !x))) {
+    throw new Error('Operation "' + resourcePath + '.' + action + '" acts on a child object. Pass --id parent,child.');
+  }
+  // An instance operation is (id, params, options), so fn.length >= 3 on the pinned
+  // SDK. Without an id the params object would go into the URL.
+  if (!hasId && fn.length >= 3) {
+    throw new Error('Operation "' + resourcePath + '.' + action + '" requires --id (instance operation); none was supplied.');
+  }
   let result;
-  if (action === 'list' || action === 'search') {
-    if (req.limit != null) params.limit = req.limit;
-    const ret = fn(params, options);
-    result = req.all ? await ret.autoPagingToArray({limit: req.limit != null ? req.limit : 10000}) : await ret;
-  } else if (hasId) {
-    result = await fn(req.id, params, options);
-  } else {
-    // Instance operations (retrieve/update/del/cancel/capture/...) have a
-    // fixed (id, params, options) signature on the pinned stripe-node build,
-    // so fn.length >= 3. Collection/factory ops (create) and singletons
-    // (balance.retrieve) take (params, options) with fn.length <= 2. Reaching
-    // this branch with fn.length >= 3 and no id means an instance op was
-    // invoked without --id; a malformed call would otherwise be sent. Fail
-    // loud with a clean error instead.
-    if (action !== 'create' && fn.length >= 3) {
-      throw new Error('Operation "' + resourcePath + '.' + action + '" requires --id (instance operation); none was supplied.');
+  if (action.startsWith('list') || action === 'search') {
+    // With --all the limit is a total, and Stripe takes at most 100 a page.
+    if (req.limit != null) params.limit = req.all ? Math.min(req.limit, 100) : req.limit;
+    const ret = fn(...ids, params, options);
+    result = req.all ? await ret.autoPagingToArray({limit: req.limit != null ? req.limit : AUTO_PAGE_CAP}) : await ret;
+    if (req.all && req.limit == null && result.length >= AUTO_PAGE_CAP) {
+      throw new Error('--all stops at ' + AUTO_PAGE_CAP + ' records and this list reached it, so the result may be '
+        + 'incomplete. Narrow it (for example --data created[gte]=...), or pass --limit ' + AUTO_PAGE_CAP + ' to accept the first '
+        + AUTO_PAGE_CAP + '.');
     }
+  } else if (hasId) {
+    result = await fn(...ids, params, options);
+  } else {
     result = await fn(params, options);
   }
   return result;

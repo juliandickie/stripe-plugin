@@ -9,7 +9,7 @@ const reg = {
     // refused at load" in test/registry.test.js and the defence-in-depth
     // test below, which cover the shape this fixture must not use.
     idd: {type: 'standalone', test_secret_key: 'env:IDD_TEST', live_secret_key: 'op://V/IDD/live'},
-    promktg: {type: 'standalone', test_secret_key: 'env:PM_TEST', live_secret_key: 'op://V/PM/live'},
+    promktg: {type: 'standalone', test_secret_key: 'env:PM_TEST'},
     acme: {type: 'connect', platform: 'promktg', connected_account: 'acct_ACME'}
   }
 };

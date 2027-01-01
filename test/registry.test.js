@@ -16,7 +16,7 @@ test('flag beats env beats userConfig beats default', () => {
   assert.equal(resolveRegistryPath({flag: '/from/flag.json'}, env), '/from/flag.json');
   assert.equal(resolveRegistryPath({}, env), '/from/env.json');
   assert.equal(resolveRegistryPath({}, {CLAUDE_PLUGIN_OPTION_ACCOUNTS_FILE: '/from/uc.json', CLAUDE_PLUGIN_DATA: '/data'}), '/from/uc.json');
-  assert.equal(resolveRegistryPath({}, {CLAUDE_PLUGIN_DATA: '/data'}), '/data/stripe-x/accounts.json');
+  assert.equal(resolveRegistryPath({}, {CLAUDE_PLUGIN_DATA: '/data'}), require('node:path').join('/data', 'stripe-x', 'accounts.json'));
 });
 
 test('loadRegistry parses and validates shape', () => {
