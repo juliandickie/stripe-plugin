@@ -2,8 +2,9 @@
 
 All notable changes to the stripe plugin are recorded here.
 
-## Unreleased
+## 0.5.0 - 2027-01-02
 
+- **Live writes are switched on, and they move real money.** No live write had been sent to Stripe with this code when it was released. Tests with a fake Stripe cover it. Your first one is also the first live test, so make it a small one and check the result in Stripe.
 - Fixed - live writes work. Every one was refused, inside Claude Code and in a terminal, because the guard hook and the engine looked for the approval in two different folders and under two different session names. A `SessionStart` hook now passes the plugin's folder and settings to Bash commands, and both sides use `CLAUDE_CODE_SESSION_ID`. In a terminal the session is the shell that you type in.
 - Changed - an approval covers one exact command, once. It named the operation before, so an approved refund of one charge also covered another charge, and an approved `cli delete` covered every `cli delete`. `stripe-x vet` now takes the whole command.
 - Changed - the guard asks before every live write, also in default mode. It left that to Claude Code before, which does not ask when your settings allow Bash. A live write in PowerShell is refused, because the guard reads Bash only.
