@@ -91,8 +91,8 @@ function unvetted() {
   return {exitCode: EXIT.UNVETTED, stdout: 'REFUSED: this live command carries no vetting token, so no permission gate '
     + 'approved it. An approval covers one exact command, once, and it ends ' + TTL_SECONDS + ' seconds after the question '
     + 'appears. Another shell command at the same moment, also one from a subagent, cancels it. Inside Claude Code, run the '
-    + 'command again and approve it. Write it on its own, with nothing before or after it, no ~ or variable, and no $ or '
-    + 'backslash in double quotes. If a plain command is refused twice, start a new session. In a terminal, run '
+    + 'command again and approve it. Write it on its own, with nothing before or after it, no ~ or variable, quotes around '
+    + '[ ] { } and *, no $ or backslash in double quotes, and no emoji. If a plain command is refused twice, start a new session. In a terminal, run '
     + '`stripe-x vet` followed by the whole command first.'};
 }
 
