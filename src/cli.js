@@ -4,17 +4,13 @@ const {resolveRegistryPath, loadRegistry} = require('./registry');
 const {resolveAccount, expandAccounts, isFanOut} = require('./resolver');
 const {classify} = require('./classify');
 const {isArmed, arm} = require('./arming');
-const {issue: issueVet, isVetted, canonicalKey, ttlSeconds} = require('./vetting');
+const {issue: issueVet, useToken, canonicalKey, TTL_SECONDS} = require('./vetting');
+const {BRIDGE_FLAGS} = require('./cli_bridge');
 const {needsScopeReview, scopeReview} = require('./bulk');
 const {camelizePath, resolveMethod, callStripe} = require('./dispatch');
 const {mapStripeError, aggregate, scrubSecrets} = require('./errors');
 
 const EXIT = {OK: 0, ERROR: 1, USAGE: 2, CONFIRM: 10, BULK: 11, ARM: 12, FANOUT: 13, ARMED: 14, UNVETTED: 15};
-
-// The only flags the engine owns in a `cli` bridge call. Every other token goes
-// to the Stripe CLI as written: `--data amount=500` used to be taken here and
-// dropped, which turned a part refund into a full one.
-const BRIDGE_FLAGS = new Set(['--account', '--accounts-file', '--live', '--confirm', '--arm-live']);
 
 function parseArgs(argv) {
   const a = {data: {}, expand: [], _: []};
@@ -91,6 +87,31 @@ function unexpected(extra) {
     + '. Nothing was sent to Stripe. Pass API fields as --data key=value.'};
 }
 
+function unvetted() {
+  return {exitCode: EXIT.UNVETTED, stdout: 'REFUSED: this live command carries no vetting token, so no permission gate '
+    + 'approved it. An approval covers one exact command, once, and it ends ' + TTL_SECONDS + ' seconds after the question '
+    + 'appears. Another shell command at the same moment, also one from a subagent, cancels it. Inside Claude Code, run the '
+    + 'command again and approve it. Write it on its own, with nothing before or after it, no ~ or variable, quotes around '
+    + '[ ] { } and *, no $ or backslash in double quotes, and no emoji. If a plain command is refused twice, start a new session. In a terminal, run '
+    + '`stripe-x vet` followed by the whole command first.'};
+}
+
+// With no --account the default decides, and that can differ between Claude Code
+// and a terminal. The person who approves must see where the money moves.
+function noAccount() {
+  return {exitCode: EXIT.USAGE, stdout: 'Usage error: a live write needs --account with the exact name of one account. Nothing was sent to Stripe.'};
+}
+
+function armed(accountName) {
+  return {exitCode: EXIT.ARMED, stdout: 'ARMED: live mode armed for "' + accountName + '" for ' + TTL_SECONDS
+    + ' seconds. Re-run with --live --confirm to execute.'};
+}
+
+function notArmed(accountName) {
+  return {exitCode: EXIT.ARM, stdout: 'REFUSED: live mode not armed for "' + accountName + '". Re-run with --arm-live to arm it for '
+    + TTL_SECONDS + ' seconds.'};
+}
+
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function buildParams(a) {
@@ -125,11 +146,44 @@ async function run(argv, ctx) {
   // Mirrors stripeFactory just above: undefined in production (resolveAccount
   // then uses the real `op` binary); tests inject a stub here instead.
   const opRunner = ctx && ctx.opRunner;
+  const vet = argv[0] === 'vet';
+  const command = vet ? argv.slice(1) : argv;
+  const key = canonicalKey(command);
   let a;
   try {
-    a = parseArgs(argv);
+    a = parseArgs(command);
   } catch (e) {
     return {exitCode: EXIT.USAGE, stdout: 'Usage error: ' + scrubSecrets(e.message)};
+  }
+  if (vet) {
+    // Requires a controlling terminal. Claude Code's Bash tool has no TTY,
+    // so an agent cannot mint a token this way; a human at a terminal can.
+    // That distinction is what stops this escape hatch being available to
+    // the very caller the vetting token exists to constrain. It is a
+    // presence heuristic and not proof of a human: `script`, `expect` and
+    // Python's pty all defeat it.
+    const tty = (ctx && ctx.isTTY !== undefined) ? ctx.isTTY : !!process.stdin.isTTY;
+    if (!tty) {
+      return {exitCode: EXIT.USAGE,
+        stdout: 'REFUSED: `stripe-x vet` must be run interactively from a terminal. '
+          + 'Inside Claude Code, the permission guard issues vetting automatically.'};
+    }
+    if (!a.resource || !a.action) {
+      return {exitCode: EXIT.USAGE,
+        stdout: 'Usage: stripe-x vet <the whole live command, without the first stripe-x>\n'
+          + 'Vetting authorises exactly one command, once.'};
+    }
+    if (a.resource !== 'cli' && a._.length > 2) return unexpected(a._.slice(2));
+    if (!a.live) {
+      return {exitCode: EXIT.USAGE,
+        stdout: 'Usage error: stripe-x vet requires --live (vetting gates live operations only).'};
+    }
+    if (!a.account) return noAccount();
+    issueVet(env, key);
+    return {exitCode: EXIT.OK,
+      stdout: 'VETTED: ' + (a.armLive ? 'arming of' : a.confirm ? 'execution of' : 'preview of') + ' "' + a.resource + '.'
+        + a.action + '" in LIVE mode on account "' + a.account + '" is authorised for the next '
+        + TTL_SECONDS + ' seconds. This token authorises that exact command only, once.'};
   }
   if (a.resource === 'help') {
     const fs = require('node:fs');
@@ -155,46 +209,7 @@ async function run(argv, ctx) {
     return {exitCode: EXIT.OK, stdout: 'Operations for "' + query + '":\n' + matches.map((k) => k + '  [' + apiMap[k].httpMethod + ']').join('\n')};
   }
   if (a.resource === 'cli') {
-    return await runCliBridge(a, env, ctx);
-  }
-  if (a.resource === 'vet') {
-    // Requires a controlling terminal. Claude Code's Bash tool has no TTY,
-    // so an agent cannot mint a token this way; a human at a terminal can.
-    // That distinction is what stops this escape hatch being available to
-    // the very caller the vetting token exists to constrain. It is a
-    // presence heuristic and not proof of a human: `script`, `expect` and
-    // Python's pty all defeat it.
-    const tty = (ctx && ctx.isTTY !== undefined) ? ctx.isTTY : !!process.stdin.isTTY;
-    if (!tty) {
-      return {exitCode: EXIT.USAGE,
-        stdout: 'REFUSED: `stripe-x vet` must be run interactively from a terminal. '
-          + 'Inside Claude Code, the permission guard issues vetting automatically.'};
-    }
-    // Vetting names the one operation it authorises. A blanket session token
-    // would defeat the point: it would prove only that a human vetted
-    // something recently, which is the unbound behaviour this replaced.
-    if (a._.length > 3) return unexpected(a._.slice(3));
-    const vetResource = a._[1];
-    const vetAction = a._[2];
-    if (!vetResource || !vetAction) {
-      return {exitCode: EXIT.USAGE,
-        stdout: 'Usage: stripe-x vet <resource.path> <action> --live [--arm-live] [--account <name>]\n'
-          + 'Vetting authorises exactly one operation. A token for "customers list" never '
-          + 'authorises "refunds create".'};
-    }
-    if (!a.live) {
-      return {exitCode: EXIT.USAGE,
-        stdout: 'Usage error: stripe-x vet requires --live (vetting gates live operations only).'};
-    }
-    const vetKey = canonicalKey({account: a.account || '', accountsFile: a.accountsFile || '',
-      resource: vetResource, action: vetAction, live: true, arm: !!a.armLive,
-      id: a.id, bulkIds: a.bulkIds});
-    issueVet(env, vetKey);
-    return {exitCode: EXIT.OK,
-      stdout: 'VETTED: ' + (a.armLive ? 'arming of' : 'execution of') + ' "' + vetResource + '.'
-        + vetAction + '" in LIVE mode on account "' + (a.account || '(default)') + '" is '
-        + 'authorised for the next ' + ttlSeconds(env) + ' seconds. This token authorises that '
-        + 'operation only.'};
+    return await runCliBridge(a, key, env, ctx);
   }
   if (!a.resource || !a.action) {
     return {exitCode: EXIT.USAGE, stdout: 'Usage: stripe-x <resource.path> <action> [flags]'};
@@ -202,7 +217,7 @@ async function run(argv, ctx) {
   if (a._.length > 2) return unexpected(a._.slice(2));
   let reg;
   try {
-    reg = loadRegistry(resolveRegistryPath({flag: a.accountsFile}, env));
+    reg = loadRegistry(resolveRegistryPath({flag: a.accountsFile}, env), env);
   } catch (e) {
     return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: scrubSecrets(e.message)}})};
   }
@@ -215,6 +230,9 @@ async function run(argv, ctx) {
   } catch (e) {
     return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: scrubSecrets(e.message)}})};
   }
+
+  // `all` and `name,` can also come down to one account, but the question showed them as written.
+  if (a.live && (a.armLive || cls !== 'read') && !isFanOut(names) && a.account !== names[0]) return noAccount();
 
   // Arming is its own invocation. It never executes, even with --confirm,
   // so live execution always costs two separate tool calls and therefore
@@ -234,24 +252,13 @@ async function run(argv, ctx) {
     // Arming is gated in its own right. Without this an obfuscated
     // `--arm-live` slips underneath the whole scheme: it would arm the
     // account without any gate having seen it, leaving only the execution
-    // step to defeat. The arm key differs from the execution key, so
-    // approving an arm never silently approves the execution that follows.
-    const armKey = canonicalKey({account: a.account || '', accountsFile: a.accountsFile || '',
-      resource: a.resource, action: a.action, live: true, arm: true,
-      id: a.id, bulkIds: a.bulkIds});
-    if (!isVetted(env, armKey)) {
-      return {exitCode: EXIT.UNVETTED,
-        stdout: 'REFUSED: this arming request carries no vetting token for "' + a.resource + '.'
-          + a.action + '", so no permission gate saw it. Inside Claude Code the guard issues '
-          + 'vetting automatically; from a terminal run `stripe-x vet ' + a.resource + ' '
-          + a.action + ' --live --arm-live` first.'};
-    }
+    // step to defeat. --arm-live is part of the key, so approving an arm
+    // never silently approves the execution that follows.
+    if (!useToken(env, key)) return unvetted();
     // Deliberately does not resolve the secret: arming is a local act and
     // resolving here would cost a second 1Password approval per operation.
     arm(names[0], env);
-    return {exitCode: EXIT.ARMED,
-      stdout: 'ARMED: live mode armed for "' + names[0] + '" for this session. '
-        + 'Re-run with --live --confirm to execute.'};
+    return armed(names[0]);
   }
 
   if (isFanOut(names) && cls !== 'read') {
@@ -276,23 +283,9 @@ async function run(argv, ctx) {
     // the path that actually constructs a Stripe client.
     const accountName = names[0];
     const mode = a.live ? 'live' : 'test';
-    if (a.live && (cls === 'mutating' || cls === 'destructive')) {
-      if (!isArmed(accountName, env)) {
-        return {exitCode: EXIT.ARM, stdout: 'REFUSED: live mode not armed for "' + accountName + '". Re-run with --arm-live to arm this session.'};
-      }
-      // Bound to THIS operation. A token minted for an unrelated read, or
-      // for a different account, resource, action or mode, produces a
-      // different key and does not satisfy this check.
-      const execKey = canonicalKey({account: a.account || '', accountsFile: a.accountsFile || '',
-        resource: a.resource, action: a.action, live: true, arm: false,
-        id: a.id, bulkIds: a.bulkIds});
-      if (!isVetted(env, execKey)) {
-        return {exitCode: EXIT.UNVETTED,
-          stdout: 'REFUSED: this live operation carries no vetting token for "' + a.resource + '.'
-            + a.action + '", so no permission gate saw it. Inside Claude Code the guard issues '
-            + 'vetting automatically; from a terminal run `stripe-x vet ' + a.resource + ' '
-            + a.action + ' --live` first.'};
-      }
+    if (a.live) {
+      if (!isArmed(accountName, env)) return notArmed(accountName);
+      if (!useToken(env, key)) return unvetted();
     }
     if (a.bulkIds && a.bulkIds.length) {
       if (a.action === 'create' || /^create[A-Z]/.test(a.action)) {
@@ -385,7 +378,7 @@ async function run(argv, ctx) {
 // same order (ARM 12 -> VETTED 15 -> CONFIRM 10), rather than a lighter set
 // of its own. A separate, more permissive rule set for the bridge is exactly
 // the kind of exception list that produced eight of this repo's bypasses.
-async function runCliBridge(a, env, ctx) {
+async function runCliBridge(a, key, env, ctx) {
   const {resolveRegistryPath, loadRegistry} = require('./registry');
   const {resolveAccount} = require('./resolver');
   const {buildCliArgs, blocksTriggerInLive, resolveCliBinary, classifyCliSub} = require('./cli_bridge');
@@ -394,7 +387,7 @@ async function runCliBridge(a, env, ctx) {
 
   let reg;
   try {
-    reg = loadRegistry(resolveRegistryPath({flag: a.accountsFile}, env));
+    reg = loadRegistry(resolveRegistryPath({flag: a.accountsFile}, env), env);
   } catch (e) {
     return {exitCode: EXIT.ERROR, stdout: JSON.stringify({error: {message: scrubSecrets(e.message)}})};
   }
@@ -415,40 +408,22 @@ async function runCliBridge(a, env, ctx) {
   // bridge call costs no 1Password read, matching run()'s behaviour.
   const accountName = a.account || reg.default_account;
   const cls = classifyCliSub(sub);
+  if (a.live && !a.account && (a.armLive || cls !== 'read')) return noAccount();
 
   if (a.armLive) {
     if (!a.live) {
       return {exitCode: EXIT.USAGE,
         stdout: 'Usage error: --arm-live requires --live (arming only affects live mode).'};
     }
-    const bridgeArmKey = canonicalKey({account: a.account || '', accountsFile: a.accountsFile || '',
-      resource: 'cli', action: sub, live: true, arm: true, id: a.id, bulkIds: a.bulkIds});
-    if (!isVetted(env, bridgeArmKey)) {
-      return {exitCode: EXIT.UNVETTED,
-        stdout: 'REFUSED: this arming request carries no vetting token for "cli ' + sub + '", so '
-          + 'no permission gate saw it. Inside Claude Code the guard issues vetting '
-          + 'automatically; from a terminal run `stripe-x vet cli ' + sub + ' --live --arm-live` first.'};
-    }
+    if (!useToken(env, key)) return unvetted();
     arm(accountName, env);
-    return {exitCode: EXIT.ARMED,
-      stdout: 'ARMED: live mode armed for "' + accountName + '" for this session. '
-        + 'Re-run with --live --confirm to execute.'};
+    return armed(accountName);
   }
 
   if (cls !== 'read') {
     if (a.live) {
-      if (!isArmed(accountName, env)) {
-        return {exitCode: EXIT.ARM,
-          stdout: 'REFUSED: live mode not armed for "' + accountName + '". Re-run with --arm-live to arm this session.'};
-      }
-      const bridgeKey = canonicalKey({account: a.account || '', accountsFile: a.accountsFile || '',
-        resource: 'cli', action: sub, live: true, arm: false, id: a.id, bulkIds: a.bulkIds});
-      if (!isVetted(env, bridgeKey)) {
-        return {exitCode: EXIT.UNVETTED,
-          stdout: 'REFUSED: this live Stripe CLI call carries no vetting token for "cli ' + sub
-            + '", so no permission gate saw it. Inside Claude Code the guard issues vetting '
-            + 'automatically; from a terminal run `stripe-x vet cli ' + sub + ' --live` first.'};
-      }
+      if (!isArmed(accountName, env)) return notArmed(accountName);
+      if (!useToken(env, key)) return unvetted();
     }
     if (!a.confirm) {
       return {exitCode: EXIT.CONFIRM,

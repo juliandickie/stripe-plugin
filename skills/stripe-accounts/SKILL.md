@@ -14,6 +14,6 @@ List and inspect configured accounts. This skill never prints secret key values;
 
 2. For a connectivity check, run `${CLAUDE_PLUGIN_ROOT}/bin/stripe-x balance retrieve --account <name>` in test mode and report pass or fail only.
 
-3. To change the default account, edit `default_account` in the registry after confirming with the user. Do not modify keys.
+3. To change the default account, edit `default_account` in the registry after confirming with the user. If the plugin setting `default_account` is filled in, it comes first, so the user must change it there and start a new session. Do not modify keys.
 
 Mask any secret to the last 4 characters in all output.

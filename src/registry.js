@@ -3,16 +3,16 @@ const {scrubSecrets} = require('./errors');
 const fs = require('node:fs');
 const path = require('node:path');
 const {assertRefAcceptable} = require('./secrets');
+const {stateDir} = require('./session');
 
 function resolveRegistryPath(opts, env) {
   if (opts && opts.flag) return opts.flag;
   if (env.STRIPE_X_ACCOUNTS_FILE) return env.STRIPE_X_ACCOUNTS_FILE;
   if (env.CLAUDE_PLUGIN_OPTION_ACCOUNTS_FILE) return env.CLAUDE_PLUGIN_OPTION_ACCOUNTS_FILE;
-  const dataDir = env.CLAUDE_PLUGIN_DATA || path.join(env.HOME || '.', '.claude');
-  return path.join(dataDir, 'stripe-x', 'accounts.json');
+  return path.join(stateDir(env), 'accounts.json');
 }
 
-function loadRegistry(p) {
+function loadRegistry(p, env) {
   let raw;
   try {
     raw = fs.readFileSync(p, 'utf8');
@@ -48,6 +48,7 @@ function loadRegistry(p) {
         {field: 'live_secret_key', account: name, live: true});
     }
   }
+  if (env && env.CLAUDE_PLUGIN_OPTION_DEFAULT_ACCOUNT) reg.default_account = env.CLAUDE_PLUGIN_OPTION_DEFAULT_ACCOUNT;
   return reg;
 }
 

@@ -1,6 +1,11 @@
 'use strict';
 const path = require('node:path');
 
+// The only flags the engine owns in a `cli` bridge call. Every other token goes
+// to the Stripe CLI as written: `--data amount=500` used to be taken here and
+// dropped, which turned a part refund into a full one.
+const BRIDGE_FLAGS = new Set(['--account', '--accounts-file', '--live', '--confirm', '--arm-live']);
+
 function buildCliArgs(subcommand, resolved) {
   const args = subcommand.slice();
   if (resolved.stripeAccount) args.push('--stripe-account', resolved.stripeAccount);
@@ -33,4 +38,4 @@ function resolveCliBinary(env, version) {
   return path.join(dataDir, 'stripe-cli', version, 'stripe');
 }
 
-module.exports = {buildCliArgs, blocksTriggerInLive, resolveCliBinary, classifyCliSub, CLI_READ_SUBCOMMANDS};
+module.exports = {BRIDGE_FLAGS, buildCliArgs, blocksTriggerInLive, resolveCliBinary, classifyCliSub, CLI_READ_SUBCOMMANDS};

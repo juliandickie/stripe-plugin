@@ -2,6 +2,17 @@
 
 All notable changes to the stripe plugin are recorded here.
 
+## 0.5.0 - 2027-01-02
+
+- **Live writes are switched on, and they move real money.** No live write had been sent to Stripe with this code when it was released. Tests with a fake Stripe cover it. Your first one is also the first live test, so make it a small one and check the result in Stripe.
+- Fixed - live writes work. Every one was refused, inside Claude Code and in a terminal, because the guard hook and the engine looked for the approval in two different folders and under two different session names. A `SessionStart` hook now passes the plugin's folder and settings to Bash commands, and both sides use `CLAUDE_CODE_SESSION_ID`. In a terminal the session is the shell that you type in.
+- Changed - an approval covers one exact command, once. It named the operation before, so an approved refund of one charge also covered another charge, and an approved `cli delete` covered every `cli delete`. `stripe-x vet` now takes the whole command.
+- Changed - the guard asks before every live write, also in default mode. It left that to Claude Code before, which does not ask when your settings allow Bash. A live write in PowerShell is refused, because the guard reads Bash only.
+- Changed - live arming ends after 5 minutes. It lasted for the whole session.
+- Changed - a live write needs `--account`. The default can differ between Claude Code and a terminal, and the person who approves must see where the money moves.
+- Fixed - the settings `accounts_file`, `default_account` and `bulk_threshold` reach the engine. **Move your registry if it is in `~/.claude/stripe-x/`.** Inside Claude Code the engine looks in the plugin's own data folder now, unless `accounts_file` names another place.
+- Fixed - a live command can hold quotes, so `--data 'metadata[why]=paid twice'` and `--params` work.
+
 ## 0.4.0 - 2027-01-02
 
 - Fixed - a live key filed under `test_secret_key` is refused. It used to run as a test call, so real money could move with no arming and no vetting token. A key must now say the mode it is filed under.
@@ -18,7 +29,7 @@ All notable changes to the stripe plugin are recorded here.
 - Fixed - a 1Password value made only of spaces is refused, and 1Password error text is scrubbed for keys.
 - Fixed - no skill pre-approves Bash any more. `allowed-tools: Bash` let every command run without a prompt while a Stripe skill was active, even in default mode, so the approvals that `stripe-money-ops` describes never appeared. The guard hook leaves default mode to that prompt.
 - Fixed - an operation under a parent object is refused without its `--id`. `v2.core.accounts.persons create` used to put its data into the address. `--id` on an operation that takes none is refused too. `customers list --id cus_1` used to ignore the id and return everyone.
-- Known fault, not fixed here - live writes are always refused, inside Claude Code and in a terminal. The README has the two causes, and the settings that do not reach the engine.
+- Known fault, not fixed here - live writes are always refused, inside Claude Code and in a terminal. The entry for 0.5.0 has the two causes and the fix.
 - Bumped the pinned stripe-node SDK from 23.3.0 to 23.4.0. The pinned Stripe API version moves from 2026-11-18.endive to 2026-12-16.endive, so every call goes out on the new version unless `--api-version` overrides it. The upstream changelog marks no breaking change. The one tightening is in response types: the Pix `bank_transaction_id` and the five `pix_display_qr_code` fields are now always present.
 - Regenerated the API map: 855 operations (was 817), 38 added, none removed or changed, and the arity of all 817 existing operations is unchanged. Added: `terminal.deployPlans.*`, `terminal.deviceAssets.*`, `terminal.deviceAssetVersions.*` and `terminal.deviceDeployGroups.*` (software rollouts to Terminal readers), `v2.signals.accountActivities.*`, `v2.signals.accountEvaluations.*` and `v2.signals.accountSignals.*`, and `v2.core.accounts.reject` and `.unreject`. New instance operations have arity 3 and new collection operations have arity 2, so the missing-id guard covers them.
 - `v2.core.accounts.reject` is destructive at once, because the existing `accounts.reject` key matches it. So are the two new `del` operations. Of the other 16 new operations that change data, `terminal.deployPlans.activate` and `terminal.deployPlans.advance` are now destructive, because they push software to live card readers and the API map has a pause but no call that takes a rollout back. The other 14 were reviewed and stay mutating. None of the 16 moves money.
